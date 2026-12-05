@@ -1452,7 +1452,8 @@ def parse_rdte_xml(filepath, allowlist=None):
         ba_title = r2(pe, "BudgetActivityTitle")
         agency   = r2(pe, "ServiceAgencyName") or book["agency"]
         app_code = r2(pe, "AppropriationCode") or book["approp_code"]
-        desc     = r2(pe, "ProjectMissionDescription") or r2(pe, "Description")
+        # DBDP-136: direct PE narrative only; project text belongs to DBDP-139.
+        desc     = r2(pe, "ProgramElementMissionDescription")
 
         cost = {}
         pef = pe.find(f"{{{r2_ns}}}ProgramElementFunding")
