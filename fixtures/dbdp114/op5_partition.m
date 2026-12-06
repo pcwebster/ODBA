@@ -7,7 +7,7 @@
 // In TMDL the parameter is an expression:
 //   expression FixtureRoot = "<your clone>\fixtures\dbdp114\" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
 let
-  Source = Csv.Document(File.Contents(FixtureRoot & "Defense_Wide_OM_PB27.csv"),[Delimiter=",", Columns=28, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+  Source = Csv.Document(File.Contents(FixtureRoot & "Defense_Wide_OM_PB27.csv"),[Delimiter=",", Columns=29, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
   #"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
   #"Replaced Nulls" = Table.ReplaceValue(#"Promoted Headers",null,"Core Operations",Replacer.ReplaceValue,{"budget_activity_title"}),
   #"Replaced Blanks" = Table.ReplaceValue(#"Replaced Nulls","","Core Operations",Replacer.ReplaceValue,{"budget_activity_title"}),
