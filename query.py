@@ -26,6 +26,8 @@ from pathlib import Path
 
 import duckdb
 
+from op32_codes import FILENAME as OP32_FILENAME, SOURCE as OP32_SOURCE, read_codes
+
 if hasattr(sys.stdout, "reconfigure"):   # Windows console: render UTF-8 data
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -54,7 +56,7 @@ CANNED_HELP = {
     "totals-by-exhibit": ("line-item count + FY2027 $ by exhibit_type", False),
     "totals-by-agency":  ("FY2027 $ by service_agency_acronym", False),
     "find":              ("<text> case-insensitive match on line_item_title / "
-                          "program_element / line_item_number", True),
+                          "program_element / procurement or OP-32A code", True),
     "trace":             ("<record_id> one record, all fields, vertical", True),
     "by-source":         ("<source_file> all lines + FY2027 sum for one source file", True),
 }
@@ -70,15 +72,18 @@ _AGG_SQL = """
     ORDER BY cost_fy2027 DESC"""
 
 _FIND_SQL = """
-    SELECT record_id, exhibit_type, service_agency_acronym, line_item_number,
+    SELECT b.record_id, exhibit_type, service_agency_acronym,
+           CASE WHEN o.record_id IS NULL THEN line_item_number ELSE '' END AS line_item_number,
+           o.op32_line_code,
            program_element, line_item_title,
            cost_all_prior_years, cost_prior_year, cost_current_year,
            cost_fy2027, cost_fy2028, cost_fy2029, cost_fy2030, cost_fy2031,
            cost_units, source_file, data_lifecycle_stage
-    FROM budget
+    FROM budget b LEFT JOIN op32_codes o ON b.record_id = o.record_id
     WHERE line_item_title ILIKE '%' || ? || '%'
        OR program_element ILIKE '%' || ? || '%'
        OR line_item_number ILIKE '%' || ? || '%'
+       OR o.op32_line_code ILIKE '%' || ? || '%'
     ORDER BY cost_fy2027 DESC NULLS LAST"""
 
 
@@ -89,7 +94,7 @@ def canned_plan(name, arg):
     if name == "totals-by-agency":
         return [(name, _AGG_SQL.format(key="service_agency_acronym"), [], False)]
     if name == "find":
-        return [(f"find '{arg}'", _FIND_SQL, [arg, arg, arg], False)]
+        return [(f"find '{arg}'", _FIND_SQL, [arg, arg, arg, arg], False)]
     if name == "trace":
         return [(f"trace {arg}",
                  "SELECT * FROM budget WHERE record_id = ?", [arg], True)]
@@ -114,6 +119,17 @@ def connect(parquet_file=None):
     con = duckdb.connect()
     con.read_parquet(str(parquet_file or PARQUET_FILE)).create_view("budget")
     return con
+
+
+def load_find_codes(con, parquet_file):
+    rows = con.execute(
+        "SELECT record_id, line_item_number FROM budget WHERE source_file = ?",
+        [OP32_SOURCE],
+    ).fetchall()
+    codes = read_codes(Path(parquet_file).with_name(OP32_FILENAME), rows)
+    con.execute("CREATE TEMP TABLE op32_codes (record_id VARCHAR PRIMARY KEY, op32_line_code VARCHAR)")
+    if codes:
+        con.executemany("INSERT INTO op32_codes VALUES (?, ?)", list(codes.items()))
 
 
 def first_token(sql):
@@ -282,6 +298,13 @@ def main(argv=None):
     if not needs_arg and rest:
         print(f"error: '{name}' takes no argument")
         return 1
+
+    if name == "find":
+        try:
+            load_find_codes(con, PARQUET_FILE)
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
     code = 0
     for i, (title, sql, params, vertical) in enumerate(canned_plan(name, rest[0] if rest else None)):
