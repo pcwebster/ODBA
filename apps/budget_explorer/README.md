@@ -18,13 +18,9 @@ matching. A missing control or blank is not zero. No RF-1 or execution feed.
 
 ## Rebuild and verify
 
-The source inputs are pinned to `pcwebster/ODBA` commit
-`b9ea2eba7c65cb40b4086777a59271bde04af880`. The O-1 Git reader uses those
-immutable blobs regardless of the current checkout; the included snapshot
-contains the same bytes. Green Book and the tracked program outputs must
-also match that input version for an identical full HTML rebuild. Install DuckDB in the Python environment
-used for the preview builder. Use Node.js for the offline DOM smoke.
-No new dependencies are needed to validate the O-1-only snapshot.
+The O-1 Git reader uses immutable inputs at `b9ea2eba7c65cb40b4086777a59271bde04af880`; the included snapshot contains the same bytes. This pin is independent of the program preview. For the current program view, use one successful ETL run's Parquet, consumption files, and `output/op32_line_code.csv` together. The preview records their fingerprints and retains the FY26 DHP OP-32A codes as searchable text, not procurement numbers. The 109 request observations are preview-eligible; the companion retains all 113 wide record IDs.
+
+For an older program input snapshot at `b9ea2eb`, pass `--legacy-program-inputs`. A historical byte-for-byte replay of the previously published HTML also requires the corresponding historical builder and template. Install DuckDB for the preview, and use Node.js for the offline DOM smoke. No new dependency is needed for the O-1-only snapshot.
 
 Run from `apps/budget_explorer`:
 
@@ -43,10 +39,10 @@ provenance, the data contract, and source limitations.
 
 ## Validation and scope
 
-The current O-1 display build is committed as `index.html` with SHA-256
-`d22a08af345a8d835dac2a892f4d474fb1cd792260b85b985205f4e292f12611`.
-It regenerates byte for byte from the pinned inputs. The O-1 evidence
-tests and offline Node DOM smoke pass on this build.
+The current preview is committed as `index.html` with SHA-256
+`41b0b4e9b0cabc94949a9078a4ba66b558e4a29be16b52bc68e007f201ddb4fa`.
+Two rebuilds from manifest-verified inputs produced identical HTML. The
+O-1 evidence tests and offline Node DOM smoke pass on this build.
 
 The earlier supplied preview was committed without changes to its HTML.
 Its SHA-256 was

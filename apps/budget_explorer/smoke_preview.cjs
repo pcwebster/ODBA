@@ -83,6 +83,28 @@ assert.ok(elements.at.children[1].children.length>0);
 elements.at.children[1].children[0].children[0].children[0].click();
 assert.equal(elements.detail.hidden,false);
 assert.ok(elements.detail.children.at(-1).href.startsWith('https://comptroller.'));
+if(d.hashes.op32_line_code){
+ const dhp=d.request.filter(r=>r.source_file==='00-DHP_Vol_III_PB26.json');
+ assert.equal(dhp.length,109);
+ assert.equal(dhp.filter(r=>r.amount===0).length,25);
+ assert.equal(new Set(dhp.map(r=>r.record_id)).size,109);
+ assert.ok(dhp.every(r=>r.op32_line_code && !r.line_item_number));
+ elements.ay.value='2026'; elements.ay.events.change();
+ elements.ae.value=dhp[0].exhibit_type; elements.ae.events.change();
+ elements.ao.value=dhp[0].service_agency_name||dhp[0].service_agency_acronym;
+ elements.ao.events.change();
+ elements.aq.value='101'; elements.aq.events.input();
+ const expected=dhp.filter(r=>r.op32_line_code==='101');
+ assert.equal(expected.length,3);
+ for(const record of expected){
+   const label=record.line_item_title+' · '+record.op32_line_code;
+   const button=elements.at.children[1].children.map(row=>row.children[0].children[0]).find(b=>b.textContent===label);
+   assert.ok(button,label);
+   button.click();
+   assert.match(rendered(elements.detail),/ · 101 · /);
+   assert.ok(rendered(elements.detail).includes(record.line_item_title));
+ }
+}
 elements.aq.value='nonsuch search phrase';elements.aq.events.input();
 assert.equal(elements.at.children[1].children.length,0);
 elements.nav.children[4].click();

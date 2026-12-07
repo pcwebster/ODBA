@@ -33,6 +33,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from op32_codes import FIELDS as OP32_FIELDS, FILENAME as OP32_FILENAME, SOURCE as OP32_SOURCE
+
 # ── Paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR   = Path(__file__).parent.resolve()
 DATA_DIR     = SCRIPT_DIR
@@ -1777,7 +1779,8 @@ def parse_json_exhibit(filepath):
             "exhibit_type"               : exhibit_type,
             "source_file"                : fname,
             "file_format"                : "JSON",
-            "line_item_number"           : row.get("line_no", ""),
+            "line_item_number"           : "",
+            "_op32_line_code"            : row["line_no"] if row["grid_code"] == "OP32AGrid" else "",
             "line_item_title"            : row["label"],
             "budget_activity_number"     : "",
             "budget_activity_title"      : row["sag_title"],
@@ -2803,6 +2806,15 @@ def main():
             print(f"          {m}")
         sys.exit(1)
 
+    # Collect codes before the canonical 39-column projection drops private
+    # parser fields. Fail before writing if the mapped source is incomplete.
+    op32_rows = sorted(
+        (r["record_id"], r.get("_op32_line_code", ""))
+        for r in all_records if r["source_file"] == OP32_SOURCE
+    )
+    if any(not code for _, code in op32_rows) or len(dict(op32_rows)) != len(op32_rows):
+        sys.exit("DBDP-141: blank or duplicate OP-32A companion code record")
+
     df = pd.DataFrame(all_records, columns=COLUMNS)
 
     float_cols = [
@@ -3092,6 +3104,12 @@ def main():
     print()
     print("-- DBDP-114 consumption layer -------------------------------------")
     summary = build_consumption_set(df, manifest_chk, coverage)
+    op32_path = OUTPUT_DIR / OP32_FILENAME
+    with op32_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(OP32_FIELDS)
+        writer.writerows(op32_rows)
+    print(f"  {OP32_FILENAME:<24} : {len(op32_rows):,} rows")
     print(f"  fact_budget_long        : {summary['fact_rows']:,} rows "
           f"(grain: record_id, data_vintage, funding_fy)")
     for basis, n in summary["basis_counts"].items():

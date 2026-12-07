@@ -28,3 +28,6 @@ fixtures/dbdp114/*  -text
 data/dd1414/fy2026/*.csv   text eol=lf
 data/dd1414/fy2026/*.json  text eol=lf
 data/dd1414/fy2026/*.md    text eol=lf
+
+# DBDP-141 companion is reproducibly generated with LF.
+output/op32_line_code.csv text eol=lf

@@ -102,9 +102,14 @@ The download scripts create the numbered source folders and place each file in t
 
 ## Outputs
 
-Both are written to `output/`:
+The generated files are written to `output/`:
 
 - **`fact_budget_line_items.parquet`** — the unified, line-item-level budget dataset (the canonical ODBA table). See the [Data Dictionary](https://fmtransformation.atlassian.net/wiki/spaces/ODBA/pages/54886402/Data+Dictionary+fact_budget_line_items) for every field, its type, source exhibit, and population status.
+- **`op32_line_code.csv`** — FY26 DHP Vol III OP-32A exhibit metadata. Join the
+  text `op32_line_code` to the wide table by unique `record_id`. Codes can repeat
+  across records and are not program elements or procurement line-item numbers.
+  The wide table retains all 113 records, including four outside the absolute-year
+  exports. `line_item_number` remains procurement-only.
 - **`ODBA_FY2027_Budget_Report.xlsx`** — a multi-tab Excel workbook with cross-appropriation analytical views generated from the Parquet dataset.
 
 ## Canonical Dataset Summary (FY2027 PB — Budget Request stage)
