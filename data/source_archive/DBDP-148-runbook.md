@@ -19,6 +19,9 @@ not source files for this gate.
 Set these variables in your terminal, not the repo. Replace the examples.
 The account number is the expected bucket owner's ID, not a secret. Use
 the actual names of your two previously tested named short-lived role profiles.
+Run `aws --version` before starting. If AWS CLI is not on PATH in this shell,
+open a shell where it is available or add the verified installation directory
+for this session, then rerun the version check. Do not use an admin profile.
 
 ```powershell
 $pin = '2c7b8b77ca1f1407ca28ade8e3e167ef20ef4cc79047f778e9b242c17124f8b2'
@@ -28,16 +31,27 @@ $fixtureSha = '<fixture SHA-256 from c10933>'
 $fixtureVersion = '<fixture version from c10933>'
 $uploader = '<uploader profile>'
 $reader = '<restore profile>'
-$stage = 'C:\ODBA-Recovery'
+$stage = Join-Path $env:LOCALAPPDATA 'ODBA-Recovery'
 $source = Join-Path $stage 'source'
 $fixture = Join-Path $stage 'original-31-byte-fixture'
 $bundle = Join-Path $stage 'ODBA-FY26-FY27-recovery.zip'
 $inv = 'data/source_archive/inventory.json'
 $tool = 'tools/source_archive_recovery.py'
+# Supply the original ODBA clone (with the downloaded FY27 files).
+# It is not necessarily the checkout containing this runbook.
+$originalClone = '<full path to original ODBA clone>'
+$pr30 = Join-Path $originalClone 'tests\PR30'
+$old = @(Get-ChildItem -LiteralPath $pr30 -Directory -Filter 'ODBA-173a9865*' -ErrorAction Stop |
+  ForEach-Object { Join-Path $_.FullName 'FY2026' } |
+  Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+if ($old.Count -ne 1) { throw 'Select the exact PR30 FY2026 source snapshot before proceeding.' }
+New-Item -ItemType Directory -Path $stage -Force -ErrorAction Stop | Out-Null
+python $tool --inventory $inv --pin $pin stage --fy27-root $originalClone --fy26-root $old[0] --dest $source
+if ($LASTEXITCODE -ne 0) { throw 'Staging failed. Keep the error and stop.' }
 python tools/verify_source_archive.py --root $source --inventory $inv --expected-inventory-sha256 $pin
 ```
 
-The stage and source must already exist. **For every command, stop unless
+The staging command copies only pinned paths and leaves the originals alone. Use a new staging destination after failure. **For every command, stop unless
 `$LASTEXITCODE` is zero and the reported result is as expected.** Do not paste
 the entire procedure as one block. Keep logs and do not run ETL or commit
 output on failure.
@@ -52,15 +66,18 @@ than the OneDrive folder. A local pack is not a provider backup.
 ## 2. S3: deny probe, upload, and independently read back
 
 The probe uses the original 31-byte fixture with the pre-existing version from
-c10933. Only an access denial counts. A 412 is not a permission denial.
+c10933. Copy the exact `fixture.xml` used in the Dec. 7 acceptance to the path set in `$fixture` (or point `$fixture` at that original file); the tool checks the 31 bytes and pinned digest. Only an access denial counts. A 412 is not a permission denial.
 The probe never overwrites: it sends `If-None-Match: *` against the existing
 fixture. The uploader cannot read. Upload accepts an already-present key only
 as pending; no object counts until the reader rehashes the exact version.
 
 ```powershell
-python $tool --inventory $inv --pin $pin deny-probe --profile $reader --owner $owner --bucket $bucket --fixture $fixture --fixture-sha $fixtureSha --fixture-version $fixtureVersion
-python $tool --inventory $inv --pin $pin upload --profile $uploader --owner $owner --bucket $bucket --source $source
-python $tool --inventory $inv --pin $pin restore-s3 --profile $reader --owner $owner --bucket $bucket --dest (Join-Path $stage 'from-s3') --receipt-out (Join-Path $stage 's3-receipts.json')
+python $tool --inventory $inv --pin $pin deny-probe --profile $reader --owner $owner --bucket $bucket --fixture $fixture --fixture-sha $fixtureSha --fixture-version $fixtureVersion 2>&1 | Tee-Object -FilePath (Join-Path $stage 'deny-probe.log')
+if ($LASTEXITCODE -ne 0) { throw 'deny-probe failed. Keep the log and stop.' }
+python $tool --inventory $inv --pin $pin upload --profile $uploader --owner $owner --bucket $bucket --source $source 2>&1 | Tee-Object -FilePath (Join-Path $stage 'upload.log')
+if ($LASTEXITCODE -ne 0) { throw 'upload failed. Keep the log and stop.' }
+python $tool --inventory $inv --pin $pin restore-s3 --profile $reader --owner $owner --bucket $bucket --dest (Join-Path $stage 'from-s3') --receipt-out (Join-Path $stage 's3-receipts.json') 2>&1 | Tee-Object -FilePath (Join-Path $stage 'restore-s3.log')
+if ($LASTEXITCODE -ne 0) { throw 'restore-s3 failed. Keep the log and stop.' }
 ```
 
 Record the new receipt SHA-256 separately. This first read-back records the

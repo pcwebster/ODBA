@@ -89,6 +89,53 @@ class RecoveryTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "expected restore-role access denial"):
                         recovery.deny_probe(mock, self.source / "file", self.digest, "fixture-v1")
 
+    def test_real_aws_cli_error_text(self):
+        import base64
+        def call(cmd, **kwargs):
+            if "get-caller-identity" in cmd:
+                role = "odba-archive-uploader" if "writer" in cmd else "odba-archive-restore"
+                return subprocess.CompletedProcess(cmd, 0,
+                    '{"Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/' + role + '/test"}', "")
+            self.assertIn("--if-none-match", cmd)
+            key = cmd[cmd.index("--key") + 1]
+            profile = cmd[cmd.index("--profile") + 1]
+            if profile == "reader":
+                code, msg = "AccessDenied", "User is not authorized to perform: s3:PutObject"
+            elif key not in self.written:
+                self.written.add(key)
+                return subprocess.CompletedProcess(cmd, 0, '{"VersionId":"v1","ChecksumSHA256":"' +
+                    base64.b64encode(bytes.fromhex(self.digest)).decode("ascii") + '"}', "")
+            else:
+                code, msg = "PreconditionFailed", "At least one precondition failed"
+            prefix = "aws: [ERROR]: " if code == "PreconditionFailed" else ""
+            return subprocess.CompletedProcess(cmd, 254, "",
+                f"\n{prefix}An error occurred ({code}) when calling the PutObject operation: {msg}\n")
+        self.written = set()
+        with patch.object(recovery.subprocess, "run", side_effect=call):
+            writer = recovery.Aws("writer", "123456789012", "odba-archive-uploader", "odba-source-archive-test")
+            reader = recovery.Aws("reader", "123456789012", "odba-archive-restore", "odba-source-archive-test")
+            with self.assertRaises(recovery.AwsError) as err:
+                reader.put(self.digest, self.source / "file")
+            self.assertEqual(err.exception.code, "AccessDenied")
+            recovery.upload(writer, self.expected, self.source)
+            with self.assertRaises(recovery.AwsError) as err:
+                writer.put(self.digest, self.source / "file")
+            self.assertEqual(err.exception.code, "PreconditionFailed")
+            recovery.upload(writer, self.expected, self.source)
+
+    def test_stage_only_pinned_paths_and_reject_wrong_source(self):
+        fy26 = self.root / "snapshot"
+        fy26.mkdir()
+        (fy26 / "prior").write_bytes(b"old")
+        (self.source / "extra").write_bytes(b"do not copy")
+        expected = dict(self.expected, **{"FY2026/prior": (hashlib.sha256(b"old").hexdigest(), 3)})
+        dest = self.root / "staged"
+        recovery.stage_sources(self.source, fy26, dest, expected)
+        self.assertEqual(set(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()), set(expected))
+        (fy26 / "prior").write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "original hash mismatch"):
+            recovery.stage_sources(self.source, fy26, self.root / "wrong", expected)
+
     def test_s3_exact_version_and_wrong_hash(self):
         owner = "123456789012"
         calls = []

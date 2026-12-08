@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from verify_source_archive import (
     load_inventory, require_directory, sha256_file, unique_json_object, verify_tree,
@@ -64,6 +64,28 @@ def parent_exists(path):
 def outside(path, root):
     if path.resolve().is_relative_to(root.resolve()):
         raise ValueError("keep the bundle and receipts outside the source directory")
+
+
+def stage_sources(fy27, fy26, dest, expected):
+    """Copy only pinned paths from the operator's two original locations."""
+    outside(dest, fy27)
+    outside(dest, fy26)
+    parent_exists(dest)
+    if not fy27.is_dir() or not fy26.is_dir():
+        raise ValueError("both FY27 and FY26 original directories must exist")
+    dest.mkdir()
+    for name, (digest, size) in sorted(expected.items()):
+        rest = name.removeprefix("FY2026/")
+        source = fy26 / rest if rest != name else fy27 / name
+        if not source.is_file() or source.stat().st_size != size:
+            raise ValueError(f"missing or wrong-size original: {name}")
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+        if sha256_file(target) != digest:
+            raise ValueError(f"original hash mismatch: {name}")
+    validate(dest, expected)
 
 
 def pack(root, expected, inv, pin, bundle):
@@ -132,7 +154,8 @@ class Aws:
         result = subprocess.run(cmd, capture_output=True, text=True, check=False,
                                 env={**os.environ, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true"})
         if result.returncode:
-            match = re.search(r"error \(([A-Za-z0-9]+)\)", result.stderr)
+            match = re.search(r"^[ \t]*(?:aws: \[ERROR\]:[ \t]*)?An error occurred \(([A-Za-z0-9_.-]+)\) when calling the [A-Za-z0-9]+ operation:",
+                              result.stderr, re.MULTILINE)
             raise AwsError(operation, match[1] if match else f"CLI exit {result.returncode}")
         return json.loads(result.stdout, object_pairs_hook=unique_json_object)
 
@@ -212,15 +235,18 @@ def main(argv=None):
     p.add_argument("--inventory", type=Path, required=True)
     p.add_argument("--pin", required=True)
     subs = p.add_subparsers(dest="step", required=True)
-    for step in ("pack", "unpack", "deny-probe", "upload", "restore-s3"):
+    for step in ("stage", "pack", "unpack", "deny-probe", "upload", "restore-s3"):
         sub = subs.add_parser(step)
+        if step == "stage":
+            sub.add_argument("--fy27-root", type=Path, required=True)
+            sub.add_argument("--fy26-root", type=Path, required=True)
         if step in ("pack", "upload"):
             sub.add_argument("--source", type=Path, required=True)
         if step in ("pack", "unpack"):
             sub.add_argument("--bundle", type=Path, required=True)
         if step == "unpack":
             sub.add_argument("--bundle-sha", required=True)
-        if step in ("unpack", "restore-s3"):
+        if step in ("stage", "unpack", "restore-s3"):
             sub.add_argument("--dest", type=Path, required=True)
         if step in ("deny-probe", "upload", "restore-s3"):
             sub.add_argument("--profile", required=True)
@@ -237,7 +263,10 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         expected = load_inventory(a.inventory, a.pin)
-        if a.step == "pack":
+        if a.step == "stage":
+            stage_sources(a.fy27_root, a.fy26_root, a.dest, expected)
+            print(f"PASS staged {len(expected)}/{len(expected)} exact source paths and hashes")
+        elif a.step == "pack":
             pack(a.source, expected, a.inventory, a.pin, a.bundle)
             print(f"Record separately: bundle SHA-256 {sha256_file(a.bundle)}")
         elif a.step == "unpack":
@@ -268,7 +297,7 @@ def main(argv=None):
                 out.write("\n")
             print(f"PASS {len(expected)}/{len(expected)} exact S3 versions, paths and hashes")
             print(f"Record separately: receipt SHA-256 {sha256_file(a.receipt_out)}")
-    except (AwsError, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (AwsError, BadZipFile, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         print(f"STOP: {exc}. Keep logs; do not run ETL or commit outputs.", file=sys.stderr)
         return 1
     return 0
