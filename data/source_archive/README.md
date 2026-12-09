@@ -42,3 +42,14 @@ index digest. Never infer version IDs or record an upload alone as verification.
 No credentials, signed URLs, or account identifiers belong in this index.
 This change does not publish a populated receipt or change the archive,
 existing manifest, source originals, pipeline, or generated data.
+
+## New sources at download (DBDP-149)
+
+Sources registered after the 175-file gate are captured with
+`tools/source_capture.py`, following `DBDP-149-capture-runbook.md`. A plan
+under `capture_plans/` names each file's path and URL basis; the tool keeps
+observed download evidence apart from that plan, archives create-only by
+digest only the bytes named in a separate approval of exact path, SHA-256
+and size, and writes a `capture_receipts.schema.json` receipt only after an
+exact-version read-back of every approved file. It refuses any path in this inventory, so the
+175-file gate never grows silently.
