@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Verified S3 receipts for one DBDP-149 capture ledger",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ledger_sha256", "objects"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "ledger_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "objects": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^[a-f0-9]{64}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "version_id", "verified_sha256", "verified_at_utc"],
+        "properties": {
+          "key": {"type": "string", "pattern": "^archive/sha256/[a-f0-9]{64}$"},
+          "version_id": {"type": "string", "minLength": 1, "not": {"const": "null"}},
+          "verified_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "verified_at_utc": {"type": "string", "format": "date-time", "pattern": "Z$"}
+        }
+      }
+    }
+  }
+}
