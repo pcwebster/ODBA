@@ -1,8 +1,7 @@
 {
   "schema_version": 1,
   "plan_id": "fy2026-recovered-links",
-  "status": "candidate",
-  "basis": "The five entries in data/dead_links_fy2026.json with now_live_at_recheck true (404 on 2026-07-15, live again at the 2026-07-29 recheck). URLs are as advertised by the publisher; paths follow the FY2026/ layout of the registered FY26 sources. Not registered in data/source_manifest.json and not part of the 175-file gate. Status stays candidate until Peter approves the exact captured set.",
+  "basis": "The five entries in data/dead_links_fy2026.json with now_live_at_recheck true (404 on 2026-07-15, live again at the 2026-07-29 recheck). URLs are as advertised by the publisher; paths follow the FY2026/ layout of the registered FY26 sources. Not registered in data/source_manifest.json and not part of the 175-file gate. Capturing them archives nothing: only a separate approval of the exact captured bytes (path, SHA-256, size) that Peter accepts lets them be archived.",
   "entries": [
     {
       "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/O-1_Summary_(Part_1).json",

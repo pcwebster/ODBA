@@ -8,7 +8,7 @@ The GitHub OIDC role keeps no permissions.
 
 ## What it does
 
-`tools/source_capture.py` has three steps. Each stops on the first problem
+`tools/source_capture.py` has four steps. Each stops on the first problem
 and exits non-zero.
 
 1. `capture` downloads every entry of a reviewed plan, hashes the untouched
@@ -20,35 +20,54 @@ and exits non-zero.
    * `plan`: the plan's URL and its `url_basis`, `advertised` (the
      publisher's own link) or `reconstructed` (derived by us). A
      reconstructed URL is never written as acquisition evidence.
-   * `result`: `new`, `repeat` (same digest as before, nothing new to
-     archive) or `changed-digest` (exit 2: both digests are kept, the
-     earlier one is never overwritten, and Peter decides what to register).
+   * `result`: `new`, `repeat` (same digest as before) or `changed-digest`
+     (exit 2: both digests are kept, the earlier one is never overwritten,
+     and Peter decides which bytes to approve).
    * Failures (HTTP error, network error, empty body, short body, an HTML
      error page served as JSON or XML) are printed as `FAILED <path>`,
      recorded under `failures`, stage nothing, and exit 1.
-2. `upload` re-hashes each staged object and writes it create-only to
-   `archive/sha256/<digest>` with the uploader role. An existing key (412)
-   is only "pending read-back". Plan paths that were never captured are
-   printed as `NOT CAPTURED`.
-3. `verify` has the restore role confirm a single current version with no
-   delete marker, fetch that exact version into a new folder and re-hash it.
-   The private receipt (`capture_receipts.schema.json`) is written only after
-   every captured digest passes. The receipt pins the ledger's SHA-256.
+2. `propose-approval` drafts an approval file from the ledger: one row of
+   `path`, `sha256` and `size_bytes` for each plan path that has exactly one
+   captured digest. A path never captured, or captured with more than one
+   digest, is printed as `LEFT OUT` and the step exits 2. The draft's
+   `basis` starts with `DRAFT`, and the tool refuses any approval that still
+   does, so a draft approves nothing.
+3. `upload` checks, before it opens any AWS role, that the approval's
+   SHA-256 matches the independently recorded one, that it belongs to this
+   plan's source set, and that every approved path was captured with exactly
+   the approved digest and size, then re-hashes those staged objects. Any
+   miss stops with no role opened and nothing written. It then writes only
+   the distinct approved digests create-only to `archive/sha256/<digest>`
+   with the uploader role. An existing key (412) is only "pending
+   read-back". Other captured digests print `NOT APPROVED, will not be
+   archived` and plan paths left out of the approval print
+   `OUTSIDE APPROVED SCOPE`.
+4. `verify` repeats the approval checks before opening the restore role,
+   then confirms a single current version with no delete marker for each
+   approved digest, fetches that exact version into a new folder and
+   re-hashes it. The private receipt (`capture_receipts.schema.json`) is
+   written only after every approved digest passes. It pins the approval's
+   SHA-256 and lists every approved path with its digest, plus one entry per
+   distinct object.
 
-A plan whose `status` is `candidate` can be captured, so its exact bytes can
-be checked, but cannot be uploaded or verified. Changing it to `approved` is a
-reviewed, one-line change that Peter accepts after reading the capture
-results. The ledger pins the plan's entries, not its status, so approval keeps
-the ledger valid. Any change to an entry needs a new ledger.
+A partial approved set fails closed: if any approved path was not captured
+with its approved bytes, upload and verify exit 1 with no writes and no
+receipt. Archiving fewer files than the plan lists needs an approval that
+names exactly that smaller scope. An approval with no rows is refused.
+
+The ledger and the approval both pin the plan's entries. Any change to an
+entry needs a new ledger and a new approval.
 
 Plans may not name a path in the 175-file gate (case-insensitive), so
 nothing is added to that baseline. Nothing here edits
 `data/source_manifest.json`; registering captured files for the ETL is
-separate work.
+separate work. The manifest is keyed by file name, and the recovered FY26
+`SOCOM_OP-5.json` shares its name with the registered FY27 file, so that
+registration waits on DBDP-154.
 
 ## Plans in this change
 
-`capture_plans/fy2026_recovered_links.json` (candidate): the five entries in
+`capture_plans/fy2026_recovered_links.json` (no approval yet): the five entries in
 `data/dead_links_fy2026.json` with `now_live_at_recheck: true` (404 on
 2026-07-15, live at the 2026-07-29 recheck). None is registered in the
 manifest. The DTRA entry's ledger note says its content is also in
@@ -63,7 +82,7 @@ plan is needed here.
 Use Python 3.11+ and the same checkout as the reviewed tool. Keep the stage,
 ledger, read-back folders and receipt **outside OneDrive sync**, and use a
 new folder after any failure. Run one command at a time and stop unless
-`$LASTEXITCODE` is 0 (or 2 for `capture`, which means review, not failure).
+`$LASTEXITCODE` is 0 (or 2 for `capture` or `propose-approval`, which means review, not failure).
 
 ```powershell
 $pin = '2c7b8b77ca1f1407ca28ade8e3e167ef20ef4cc79047f778e9b242c17124f8b2'
@@ -80,23 +99,35 @@ python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger capture -
   Tee-Object -FilePath (Join-Path $work 'capture.log')
 ```
 
-Send Claude or Dot the capture log and ledger (public URLs and hashes only). Peter then
-decides whether the captured set is the one to archive and, if so, approves
-the one-line `status` change in a reviewed PR.
+```powershell
+# Step B: draft an approval from what was captured (no AWS).
+$draft = Join-Path $work 'fy2026-recovered-links.approval.DRAFT.json'
+python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger propose-approval --out $draft
+```
+
+Send Claude or Dot the capture log, the ledger and the draft (public URLs and
+hashes only). If Peter accepts those exact bytes, Claude or Dot opens a
+reviewed PR that adds the approval as
+`data/source_archive/capture_plans/approvals/fy2026-recovered-links.json`,
+with `basis` naming Peter's approval and its Jira comment. After Peter merges
+it, he records the approval file's SHA-256 on the ticket. A path left out of
+the draft stays out unless Peter picks its digest.
 
 ```powershell
-# Step B: only after the approved plan is merged. Same profiles as DBDP-148.
+# Step C: only after the approval is merged and its SHA-256 recorded. Same profiles as DBDP-148.
+$approval = 'data/source_archive/capture_plans/approvals/fy2026-recovered-links.json'
+$approvalSha = '<approval SHA-256 recorded on the ticket>'
 $owner = '<12-digit bucket owner>'
 $bucket = '<archive bucket from DBDP-109 c10933>'
 $uploader = '<uploader profile>'
 $reader = '<restore profile>'
-python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger upload --stage $stage --profile $uploader --owner $owner --bucket $bucket
-python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger verify --profile $reader --owner $owner --bucket $bucket --dest (Join-Path $work 'read-back-1') --receipt-out (Join-Path $work 'capture-receipt-1.json')
+python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger upload --stage $stage --approval $approval --approval-sha $approvalSha --profile $uploader --owner $owner --bucket $bucket
+python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger verify --approval $approval --approval-sha $approvalSha --profile $reader --owner $owner --bucket $bucket --dest (Join-Path $work 'read-back-1') --receipt-out (Join-Path $work 'capture-receipt-1.json')
 ```
 
-Record the ledger SHA-256 and the receipt SHA-256 somewhere other than the
+Record the receipt SHA-256 somewhere other than the
 OneDrive folder, then keep the receipt with the DBDP-148 receipt in the
-private OneDrive `ODBA-Source-Archive` folder. Post only the two digests and
+private OneDrive `ODBA-Source-Archive` folder. Post only the digests and
 the pass counts on Jira; version IDs stay private. For a later replay, add
 `--receipt-in <trusted copy> --receipt-sha <recorded digest>` with a new
 `--dest` and `--receipt-out`.

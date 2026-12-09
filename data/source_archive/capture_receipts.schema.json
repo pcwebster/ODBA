@@ -1,13 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Verified S3 receipts for one DBDP-149 capture ledger",
+  "title": "Verified S3 receipts for one DBDP-149 approval of exact captured bytes",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "ledger_sha256", "objects"],
+  "required": ["schema_version", "approval_sha256", "paths", "objects"],
   "properties": {
     "schema_version": {"const": 1},
-    "ledger_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "approval_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "paths": {
+      "description": "Every approved path and the digest approved for it; equals the approval exactly.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    },
     "objects": {
+      "description": "One entry per distinct approved digest, read back by exact version.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": {"pattern": "^[a-f0-9]{64}$"},

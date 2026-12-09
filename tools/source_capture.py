@@ -1,20 +1,27 @@
 """DBDP-149: capture newly registered public sources at download time.
 
-Peter-operated. Three separate steps, each fail-closed:
+Peter-operated. Four separate steps, each fail-closed:
 
 1. ``capture``  downloads each entry of a reviewed capture plan, hashes the
    untouched bytes into a content-addressed staging folder and appends what
    was observed to an append-only capture ledger. Failed downloads and digest
    changes are reported, never hidden.
-2. ``upload``   writes each captured digest create-only to
-   ``archive/sha256/<digest>`` with the uploader role (DBDP-148's client).
-3. ``verify``   has the read-only restore role list and fetch each exact
-   version, rehash it, and only then writes the private receipt.
+2. ``propose-approval`` drafts an approval file from the ledger: one row of
+   path, SHA-256 and size per plan path with exactly one captured digest.
+   It approves nothing. Peter reviews it, and its SHA-256 is recorded apart.
+3. ``upload``   checks the approval against the ledger and the staged bytes
+   before any AWS role is opened, then writes only the approved digests
+   create-only to ``archive/sha256/<digest>`` with the uploader role.
+4. ``verify``   repeats those checks, has the read-only restore role list and
+   fetch each approved exact version, rehash it, and only then writes the
+   private receipt, which names every approved path and distinct digest.
 
 Observed acquisition evidence (what this tool saw over HTTP) is kept apart
 from the plan's URL and its basis (``advertised`` by the publisher or
-``reconstructed`` by us). Nothing here edits ``data/source_manifest.json``,
-the 175-file inventory, the archive bucket's configuration or any IAM role.
+``reconstructed`` by us). Repeat and changed-digest observations stay in the
+ledger; bytes nobody approved are never archived. Nothing here edits
+``data/source_manifest.json``, the 175-file inventory, the archive bucket's
+configuration or any IAM role.
 """
 import argparse
 import base64
@@ -79,18 +86,17 @@ def read_json(path):
 
 
 def load_plan(path, baseline_paths, allow_loopback_http=False):
-    """Validate a reviewed capture plan. Returns (entries_sha256, plan_id, status, entries).
+    """Validate a reviewed capture plan. Returns (entries_sha256, plan_id, entries).
 
-    A ``candidate`` plan may be captured so its exact bytes can be checked;
-    only an ``approved`` plan (a reviewed change Peter accepts) may be archived.
+    A plan only says what to fetch. Approval to archive is a separate file that
+    names the exact bytes (path, SHA-256, size) Peter accepted; see load_approval.
     """
     plan = read_json(path)
     if (not isinstance(plan, dict)
-            or set(plan) != {"schema_version", "plan_id", "status", "basis", "entries"}
+            or set(plan) != {"schema_version", "plan_id", "basis", "entries"}
             or plan["schema_version"] != 1 or not isinstance(plan["entries"], list)
             or not plan["entries"] or not isinstance(plan["plan_id"], str)
             or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", plan["plan_id"])
-            or plan["status"] not in ("candidate", "approved")
             or not isinstance(plan["basis"], str) or not plan["basis"].strip()):
         raise ValueError("capture plan is not a v1 plan")
     folded_baseline = {p.casefold() for p in baseline_paths}
@@ -112,9 +118,43 @@ def load_plan(path, baseline_paths, allow_loopback_http=False):
         seen.add(name.casefold())
         entries.append({"path": name, "url": row["url"], "url_basis": row["url_basis"],
                         "budget_year": row["budget_year"]})
-    # Pin the source set, not the status line, so approving a plan keeps its ledger valid.
     canonical = json.dumps(entries, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest(), plan["plan_id"], plan["status"], entries
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest(), plan["plan_id"], entries
+
+
+def load_approval(path, plan_id, plan_sha, entries):
+    """Validate an approval of exact captured bytes. Returns (approval_sha256, {path: (sha256, size)}).
+
+    The approval is bound to one plan's source set. It must name at least one
+    path; every path must be in the plan, once. Plan paths it leaves out are
+    outside the approved scope and are never archived by this approval.
+    """
+    doc = read_json(path)
+    if (not isinstance(doc, dict)
+            or set(doc) != {"schema_version", "plan_id", "plan_entries_sha256", "basis", "approved"}
+            or type(doc["schema_version"]) is not int or doc["schema_version"] != 1
+            or not isinstance(doc["basis"], str) or not doc["basis"].strip()
+            or not isinstance(doc["approved"], list)):
+        raise ValueError("approval is not a v1 approval")
+    if doc["plan_id"] != plan_id or doc["plan_entries_sha256"] != plan_sha:
+        raise ValueError("approval belongs to a different source set")
+    if doc["basis"].lstrip().upper().startswith("DRAFT"):
+        raise ValueError("approval is still a draft; record who approved these exact bytes and when")
+    if not doc["approved"]:
+        raise ValueError("approval names no files; nothing is approved")
+    plan_paths = {e["path"] for e in entries}
+    approved = {}
+    for row in doc["approved"]:
+        if (not isinstance(row, dict) or set(row) != {"path", "sha256", "size_bytes"}
+                or not isinstance(row["sha256"], str) or not SHA256.fullmatch(row["sha256"])
+                or type(row["size_bytes"]) is not int or row["size_bytes"] <= 0):
+            raise ValueError(f"malformed approval row: {row!r}")
+        if row["path"] not in plan_paths:
+            raise ValueError(f"approval names a path that is not in the plan: {row['path']!r}")
+        if row["path"] in approved:
+            raise ValueError(f"approval names a path twice: {row['path']!r}")
+        approved[row["path"]] = (row["sha256"], row["size_bytes"])
+    return sha256_file(path), approved
 
 
 def new_ledger(plan_id, plan_sha):
@@ -134,12 +174,6 @@ def load_ledger(path, plan_id, plan_sha):
         raise ValueError("capture ledger belongs to a different source set; start a new ledger")
     check_ledger(ledger)
     return ledger
-
-
-def missing_paths(ledger, entries):
-    """Plan paths with no successful capture yet."""
-    captured = {o["path"] for o in ledger["observations"]}
-    return [e["path"] for e in entries if e["path"] not in captured]
 
 
 def check_ledger(ledger):
@@ -168,15 +202,6 @@ def write_ledger(path, ledger):
         json.dump(ledger, out, sort_keys=True, indent=2)
         out.write("\n")
     os.replace(tmp, path)
-
-
-def ledger_digests(ledger):
-    """Every distinct captured digest with its size (a digest has one size)."""
-    sizes = {}
-    for obs in ledger["observations"]:
-        if sizes.setdefault(obs["sha256"], obs["size_bytes"]) != obs["size_bytes"]:
-            raise ValueError(f"one digest recorded with two sizes: {obs['sha256']}")
-    return sizes
 
 
 def http_fetch(url, sink):
@@ -301,9 +326,37 @@ def staged_object(stage, digest, size):
     return path
 
 
-def upload(writer, ledger, stage, report=print):
-    """Create-only upload of every captured digest. Never a substitute for verify."""
-    for digest, size in sorted(ledger_digests(ledger).items()):
+def approved_objects(ledger, approved, entries, report=print):
+    """Check the approval against the ledger before any AWS role is opened.
+
+    Returns {digest: size} for the approved bytes only. Fails closed when an
+    approved path was never captured with exactly its approved digest and size.
+    Repeat or changed observations stay in the ledger; they are never eligible.
+    """
+    problems = []
+    for name, (digest, size) in sorted(approved.items()):
+        if not any(o["path"] == name and o["sha256"] == digest and o["size_bytes"] == size
+                   for o in ledger["observations"]):
+            problems.append(f"approved bytes never captured: {name} sha256 {digest}")
+    if problems:
+        raise ValueError("; ".join(problems))
+    approved_pairs = {(name, digest) for name, (digest, _) in approved.items()}
+    for obs in ledger["observations"]:
+        if (obs["path"], obs["sha256"]) not in approved_pairs:
+            report(f"NOT APPROVED, will not be archived: {obs['path']} sha256 {obs['sha256']}")
+    for entry in entries:
+        if entry["path"] not in approved:
+            report(f"OUTSIDE APPROVED SCOPE, not archived: {entry['path']}")
+    objects = {}
+    for digest, size in approved.values():
+        if objects.setdefault(digest, size) != size:
+            raise ValueError(f"approval gives one digest two sizes: {digest}")
+    return objects
+
+
+def upload(writer, objects, stage, report=print):
+    """Create-only upload of the approved digests only. Never a substitute for verify."""
+    for digest, size in sorted(objects.items()):
         path = staged_object(stage, digest, size)
         try:
             result = writer.put(digest, path)
@@ -318,17 +371,20 @@ def upload(writer, ledger, stage, report=print):
         report(f"Created {digest} version {ver}; pending independent read-back")
 
 
-def check_receipt(doc, ledger_sha, digests):
-    if (not isinstance(doc, dict) or set(doc) != {"schema_version", "ledger_sha256", "objects"}
+def check_receipt(doc, approval_sha, approved):
+    """The receipt must cover exactly the approved paths and their distinct digests."""
+    if (not isinstance(doc, dict) or set(doc) != {"schema_version", "approval_sha256", "paths", "objects"}
             or type(doc["schema_version"]) is not int or doc["schema_version"] != 1
-            or doc["ledger_sha256"] != ledger_sha):
-        raise ValueError("receipt header does not match this capture ledger")
-    if set(doc["objects"]) != set(digests):
-        raise ValueError("receipt digest set differs from the capture ledger")
+            or doc["approval_sha256"] != approval_sha):
+        raise ValueError("receipt header does not match this approval")
+    if doc["paths"] != {name: digest for name, (digest, _) in approved.items()}:
+        raise ValueError("receipt paths differ from the approved paths")
+    if set(doc["objects"]) != {digest for digest, _ in approved.values()}:
+        raise ValueError("receipt digest set differs from the approved digests")
     for digest, obj in doc["objects"].items():
         if (set(obj) != {"key", "version_id", "verified_sha256", "verified_at_utc"}
                 or obj["key"] != key(digest) or obj["verified_sha256"] != digest):
-            raise ValueError("receipt key or verified hash differs from the ledger")
+            raise ValueError("receipt key or verified hash differs from the approval")
         version(obj["version_id"])
         if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", obj["verified_at_utc"]):
             raise ValueError("invalid UTC receipt timestamp")
@@ -336,23 +392,43 @@ def check_receipt(doc, ledger_sha, digests):
     return doc["objects"]
 
 
-def verify(reader, ledger, ledger_sha, dest, known=None, now=utc_now, report=print):
-    """Exact-version read-back of every captured digest. Returns the receipt document."""
-    digests = ledger_digests(ledger)
-    if not digests:
-        raise ValueError("nothing captured; no receipt to write")
+def verify(reader, objects, approval_sha, approved, dest, known=None, now=utc_now, report=print):
+    """Exact-version read-back of every approved digest. Returns the receipt document."""
     parent_exists(dest)
     dest.mkdir()
-    objects = {}
-    for digest, size in sorted(digests.items()):
+    verified = {}
+    for digest, size in sorted(objects.items()):
         ver = known[digest]["version_id"] if known is not None else reader.exact_current(digest)
         reader.get(digest, ver, dest / digest, size)
-        objects[digest] = {"key": key(digest), "version_id": ver, "verified_sha256": digest,
-                           "verified_at_utc": now()}
+        verified[digest] = {"key": key(digest), "version_id": ver, "verified_sha256": digest,
+                            "verified_at_utc": now()}
         report(f"VERIFIED {digest}")
-    doc = {"schema_version": 1, "ledger_sha256": ledger_sha, "objects": objects}
-    check_receipt(doc, ledger_sha, digests)
+    doc = {"schema_version": 1, "approval_sha256": approval_sha,
+           "paths": {name: digest for name, (digest, _) in approved.items()}, "objects": verified}
+    check_receipt(doc, approval_sha, approved)
     return doc
+
+
+def propose_approval(ledger, plan_id, plan_sha, entries, report=print):
+    """Draft an approval for review: one row per plan path with exactly one captured digest.
+
+    Paths with no capture or with more than one digest are left out and named,
+    so a person decides. Returns (draft, left_out_count).
+    """
+    rows, left_out = [], 0
+    for entry in entries:
+        seen = {(o["sha256"], o["size_bytes"]) for o in ledger["observations"] if o["path"] == entry["path"]}
+        if len(seen) == 1:
+            digest, size = seen.pop()
+            rows.append({"path": entry["path"], "sha256": digest, "size_bytes": size})
+        else:
+            left_out += 1
+            why = "never captured" if not seen else f"{len(seen)} different digests; choose one"
+            report(f"LEFT OUT {entry['path']}: {why}")
+    draft = {"schema_version": 1, "plan_id": plan_id, "plan_entries_sha256": plan_sha,
+             "basis": "DRAFT for review: replace this line with who approved these exact bytes and when.",
+             "approved": rows}
+    return draft, left_out
 
 
 def main(argv=None, store=Aws):
@@ -362,11 +438,15 @@ def main(argv=None, store=Aws):
     p.add_argument("--pin", required=True, help="independent inventory SHA-256")
     p.add_argument("--ledger", type=Path, required=True, help="capture ledger (kept with the operator)")
     subs = p.add_subparsers(dest="step", required=True)
-    for step in ("capture", "upload", "verify"):
+    for step in ("capture", "propose-approval", "upload", "verify"):
         sub = subs.add_parser(step)
         if step in ("capture", "upload"):
             sub.add_argument("--stage", type=Path, required=True, help="content-addressed staging folder")
+        if step == "propose-approval":
+            sub.add_argument("--out", type=Path, required=True, help="new draft approval file")
         if step in ("upload", "verify"):
+            sub.add_argument("--approval", type=Path, required=True, help="reviewed approval of exact bytes")
+            sub.add_argument("--approval-sha", required=True, help="independently recorded approval SHA-256")
             sub.add_argument("--profile", required=True)
             sub.add_argument("--owner", required=True)
             sub.add_argument("--bucket", required=True)
@@ -382,9 +462,7 @@ def main(argv=None, store=Aws):
         baseline = load_inventory(a.inventory, a.pin)
         # Only capture touches the network; later steps never fetch a plan URL.
         loopback = a.allow_loopback_http if a.step == "capture" else True
-        plan_sha, plan_id, status, entries = load_plan(a.plan, baseline, loopback)
-        if a.step != "capture" and status != "approved":
-            raise ValueError("plan is still a candidate; archive only after Peter approves the captured set")
+        plan_sha, plan_id, entries = load_plan(a.plan, baseline, loopback)
         if a.step == "capture":
             if a.ledger.resolve().is_relative_to((a.stage / "objects").resolve()):
                 raise ValueError("keep the ledger outside the staging objects folder")
@@ -392,28 +470,43 @@ def main(argv=None, store=Aws):
             ledger = load_ledger(a.ledger, plan_id, plan_sha)
             failed, changed = capture(entries, a.stage, ledger, allow_loopback_http=loopback,
                                       save=lambda doc: write_ledger(a.ledger, doc))
-            print(f"Ledger SHA-256 {sha256_file(a.ledger)}; record it separately before upload")
+            print(f"Ledger SHA-256 {sha256_file(a.ledger)}")
             if failed:
                 print(f"STOP: {failed} capture(s) FAILED; see FAILED lines. Nothing failed was staged.",
                       file=sys.stderr)
                 return EXIT_FAILED
             if changed:
-                print(f"REVIEW: {changed} path(s) changed digest. Both digests are kept; tell Peter "
-                      "before registering either.", file=sys.stderr)
+                print(f"REVIEW: {changed} path(s) changed digest. Both digests are kept; Peter "
+                      "chooses which bytes to approve.", file=sys.stderr)
                 return EXIT_REVIEW
-            print(f"PASS captured {len(entries)}/{len(entries)}; upload and verify still required")
+            print(f"PASS captured {len(entries)}/{len(entries)}; nothing is archived until Peter "
+                  "approves these exact bytes")
             return 0
         if not a.ledger.exists():
             raise ValueError("no capture ledger; run capture first")
         ledger = load_ledger(a.ledger, plan_id, plan_sha)
         if {o["path"] for o in ledger["observations"]} - {e["path"] for e in entries}:
             raise ValueError("ledger names a path that is not in the plan")
-        ledger_sha = sha256_file(a.ledger)
-        for name in missing_paths(ledger, entries):
-            print(f"NOT CAPTURED {name}: not archived; capture it again or tell Peter", file=sys.stderr)
+        if a.step == "propose-approval":
+            parent_exists(a.out)
+            draft, left_out = propose_approval(ledger, plan_id, plan_sha, entries)
+            with a.out.open("x", encoding="utf-8", newline="\n") as out:
+                json.dump(draft, out, sort_keys=True, indent=2)
+                out.write("\n")
+            print(f"Draft approval lists {len(draft['approved'])}/{len(entries)} plan paths. "
+                  "It approves nothing until reviewed and its SHA-256 recorded.")
+            return EXIT_REVIEW if left_out else 0
+        # Upload and verify: every check runs before either AWS role is opened.
+        if not SHA256.fullmatch(a.approval_sha) or not hmac.compare_digest(sha256_file(a.approval), a.approval_sha):
+            raise ValueError("approval differs from its independently recorded SHA-256")
+        approval_sha, approved = load_approval(a.approval, plan_id, plan_sha, entries)
+        objects = approved_objects(ledger, approved, entries)
         if a.step == "upload":
-            upload(store(a.profile, a.owner, "odba-archive-uploader", a.bucket), ledger, a.stage)
-            print("Uploads complete; exact-version read-back still required")
+            for digest, size in objects.items():
+                staged_object(a.stage, digest, size)
+            upload(store(a.profile, a.owner, "odba-archive-uploader", a.bucket), objects, a.stage)
+            print(f"Uploads complete for {len(approved)} approved path(s), {len(objects)} distinct "
+                  "object(s); exact-version read-back still required")
             return 0
         outside(a.receipt_out, a.dest)
         parent_exists(a.receipt_out)
@@ -426,13 +519,14 @@ def main(argv=None, store=Aws):
             if not SHA256.fullmatch(a.receipt_sha) or not hmac.compare_digest(
                     sha256_file(a.receipt_in), a.receipt_sha):
                 raise ValueError("input receipt differs from independent SHA-256")
-            known = check_receipt(read_json(a.receipt_in), ledger_sha, ledger_digests(ledger))
-        doc = verify(store(a.profile, a.owner, "odba-archive-restore", a.bucket), ledger, ledger_sha,
-                     a.dest, known)
+            known = check_receipt(read_json(a.receipt_in), approval_sha, approved)
+        doc = verify(store(a.profile, a.owner, "odba-archive-restore", a.bucket), objects, approval_sha,
+                     approved, a.dest, known)
         with a.receipt_out.open("x", encoding="utf-8", newline="\n") as out:
             json.dump(doc, out, sort_keys=True, indent=2)
             out.write("\n")
-        print(f"PASS {len(doc['objects'])}/{len(doc['objects'])} exact S3 versions verified")
+        print(f"PASS {len(doc['paths'])}/{len(approved)} approved paths verified; "
+              f"{len(doc['objects'])} distinct S3 object version(s)")
         print(f"Record separately: receipt SHA-256 {sha256_file(a.receipt_out)}")
         return 0
     except (AwsError, OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
