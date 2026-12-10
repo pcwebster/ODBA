@@ -1,56 +1,41 @@
-agency_acronym,agency_name_canonical,mission_portfolio
-00-DHP,Unassigned — pending curation,Unassigned — pending curation
-1-TJS,Unassigned — pending curation,Unassigned — pending curation
-2-TJS,Unassigned — pending curation,Unassigned — pending curation
-3-TJS,Unassigned — pending curation,Unassigned — pending curation
-4-TJS,Unassigned — pending curation,Unassigned — pending curation
-5-TJS,Unassigned — pending curation,Unassigned — pending curation
-Air Force,Unassigned — pending curation,Unassigned — pending curation
-Army,Unassigned — pending curation,Unassigned — pending curation
-CAAF,Unassigned — pending curation,Unassigned — pending curation
-CBDP,Unassigned — pending curation,Unassigned — pending curation
-CHIPS,Unassigned — pending curation,Unassigned — pending curation
-CMP,Unassigned — pending curation,Unassigned — pending curation
-CTR,Unassigned — pending curation,Unassigned — pending curation
-CYBERCOM,Unassigned — pending curation,Unassigned — pending curation
-Cyberspace,Unassigned — pending curation,Unassigned — pending curation
-DARPA,Unassigned — pending curation,Unassigned — pending curation
-DAU,Unassigned — pending curation,Unassigned — pending curation
-DAWDA,Unassigned — pending curation,Unassigned — pending curation
-DCAA,Unassigned — pending curation,Unassigned — pending curation
-DCMA,Unassigned — pending curation,Unassigned — pending curation
-DCSA,Unassigned — pending curation,Unassigned — pending curation
-DHA,Unassigned — pending curation,Unassigned — pending curation
-DHRA,Unassigned — pending curation,Unassigned — pending curation
-DISA,Unassigned — pending curation,Unassigned — pending curation
-DLA,Unassigned — pending curation,Unassigned — pending curation
-DLSA,Unassigned — pending curation,Unassigned — pending curation
-DMA,Unassigned — pending curation,Unassigned — pending curation
-DMACT,Unassigned — pending curation,Unassigned — pending curation
-DODEA,Unassigned — pending curation,Unassigned — pending curation
-DPAA,Unassigned — pending curation,Unassigned — pending curation
-DPAP,Unassigned — pending curation,Unassigned — pending curation
-DSCA,Unassigned — pending curation,Unassigned — pending curation
-DTIC,Unassigned — pending curation,Unassigned — pending curation
-DTRA,Unassigned — pending curation,Unassigned — pending curation
-DTSA,Unassigned — pending curation,Unassigned — pending curation
-DWIA,Unassigned — pending curation,Unassigned — pending curation
-DoDDE,Unassigned — pending curation,Unassigned — pending curation
-DoWDE,Unassigned — pending curation,Unassigned — pending curation
-FY2026,Unassigned — pending curation,Unassigned — pending curation
-MDA,Unassigned — pending curation,Unassigned — pending curation
-MISO,Unassigned — pending curation,Unassigned — pending curation
-Navy,Unassigned — pending curation,Unassigned — pending curation
-OHDACA,Unassigned — pending curation,Unassigned — pending curation
-OIG,Unassigned — pending curation,Unassigned — pending curation
-OLDCC,Unassigned — pending curation,Unassigned — pending curation
-OSD,Unassigned — pending curation,Unassigned — pending curation
-OSW,Unassigned — pending curation,Unassigned — pending curation
-OTE,Unassigned — pending curation,Unassigned — pending curation
-PB,Unassigned — pending curation,Unassigned — pending curation
-PSYOP,Unassigned — pending curation,Unassigned — pending curation
-SISC,Unassigned — pending curation,Unassigned — pending curation
-SOCOM,Unassigned — pending curation,Unassigned — pending curation
-TJS,Unassigned — pending curation,Unassigned — pending curation
-USCYBERCOM,Unassigned — pending curation,Unassigned — pending curation
-WHS,Unassigned — pending curation,Unassigned — pending curation
+agency_code,agency_name_canonical,mission_portfolio,mission_portfolio_sort,raw_acronyms
+AIR_FORCE,Air Force,Unassigned — pending curation,8,00-DHP;Air Force
+ARMY,Army,Unassigned — pending curation,8,00-DHP;Army
+CAAF,CAAF,OSD Governance & Support,3,CAAF;FY2026
+CBDP,CBDP,Unassigned — pending curation,8,CBDP
+CHIPS,CHIPS,Unassigned — pending curation,8,CHIPS
+CMP,CMP,Personnel & Education,4,CMP;FY2026
+CTR,CTR,Security Cooperation,5,CTR;FY2026
+CYBERCOM,USCYBERCOM,Warfighting & Operational,1,CYBERCOM;PB;USCYBERCOM
+DARPA,DARPA,Unassigned — pending curation,8,DARPA
+DAU,DAU,Personnel & Education,4,DAU;FY2026
+DAWDA,DAWDA,Personnel & Education,4,DAWDA;FY2026
+DCAA,DCAA,Enterprise IT & Logistics,2,DCAA;FY2026
+DCMA,DCMA,Enterprise IT & Logistics,2,DCMA;FY2026
+DCSA,DCSA,Intelligence & Security,6,DCSA;FY2026
+DHA,DHA,Unassigned — pending curation,8,00-DHP;DHA
+DHRA,DHRA,Personnel & Education,4,DHRA;FY2026
+DISA,DISA,Enterprise IT & Logistics,2,DISA;FY2026
+DLA,DLA,Enterprise IT & Logistics,2,DLA;FY2026
+DLSA,DLSA,OSD Governance & Support,3,DLSA;FY2026
+DMA,DMACT,Unassigned — pending curation,8,DMA;DMACT
+DODEA,DoWDE,Personnel & Education,4,DODEA;DoDDE;DoWDE
+DPAA,DPAA,OSD Governance & Support,3,DPAA;FY2026
+DPAP,DPAP,Unassigned — pending curation,8,DPAP
+DSCA,DSCA,Security Cooperation,5,DSCA;FY2026
+DTIC,DTIC,Unassigned — pending curation,8,DTIC
+DTRA,DTRA,Intelligence & Security,6,DTRA;FY2026;PB
+DTSA,DTSA,OSD Governance & Support,3,DTSA;FY2026
+DWIA,DWIA,OSD Governance & Support,3,DWIA
+MDA,MDA,Intelligence & Security,6,FY2026;MDA
+NAVY,Navy,Unassigned — pending curation,8,00-DHP;Navy
+NONAGENCY,Cross-agency summary exhibit,Cross-agency summary exhibit,7,Cyberspace;MISO
+OHDACA,OHDACA,OSD Governance & Support,3,FY2026;OHDACA
+OIG,OIG,OSD Governance & Support,3,FY2026;OIG
+OLDCC,OLDCC,OSD Governance & Support,3,FY2026;OLDCC
+OSD,OSW,OSD Governance & Support,3,OSD;OSW;PSYOP
+OTE,OTE,Unassigned — pending curation,8,OTE
+SISC,SISC,OSD Governance & Support,3,FY2026;SISC
+SOCOM,SOCOM,Warfighting & Operational,1,SOCOM
+TJS,TJS,Unassigned — pending curation,8,1-TJS;2-TJS;3-TJS;4-TJS;5-TJS;TJS
+WHS,WHS,OSD Governance & Support,3,FY2026;WHS
