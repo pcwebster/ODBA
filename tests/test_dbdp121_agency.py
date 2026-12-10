@@ -7,16 +7,24 @@ Covers: resolver tiers and precedence (synthetic rows), map validator, J1-J3
 join proof, S1-S3 submission-scope checks, raw labels preserved, and
 byte-identical regeneration of the committed consumption set.
 
-Not covered here (recorded on the PR as NOT VERIFIED and blocking): Peter's
-local Power BI check of the guarded measures (c10773 choice A, c10801).
+Review round 1 (OpenAI CHANGES REQUESTED @ 28f482d): summary-source guard
+at resolver precedence, the grouping rule requires one budget_year AND one
+amount_basis, and J3 is a prepublication gate with negative fixtures.
+
+Not covered here: Peter's local Power BI check of the guarded measures
+(c10773 choice A, c10801), run on his laptop (PASS @ 28f482d, Jira c10976).
 """
 
 import copy
 import csv
 import hashlib
 import json
+import io
+import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 from decimal import Decimal
 import sys
 from pathlib import Path
@@ -113,6 +121,22 @@ class MapValidatorTests(unittest.TestCase):
                 p["sort"] = 0
         self.assertTrue(any("sort last" in p for p in self.problems(doc)))
 
+    def test_summary_code_must_be_declared_and_not_default(self):
+        doc = copy.deepcopy(self.doc)
+        doc["summary_code"] = "NOPE"
+        self.assertTrue(any("summary_code 'NOPE'" in p for p in self.problems(doc)))
+        doc["summary_code"] = doc["default_code"]
+        self.assertTrue(any("must not be the default_code" in p
+                            for p in self.problems(doc)))
+
+    def test_row_rule_on_summary_source_rejected(self):
+        doc = copy.deepcopy(self.doc)
+        doc["row_rules"].append({
+            "source_file": "MISO_OP-5.json", "field": "budget_activity_title",
+            "value": "v", "agency_code": "OSD", "basis": "t"})
+        self.assertTrue(any("named summary source" in p
+                            for p in self.problems(doc)))
+
     def test_unknown_codes_in_rules_rejected(self):
         doc = copy.deepcopy(self.doc)
         doc["file_overrides"]["X.json"] = {"agency_code": "NOPE", "basis": "t"}
@@ -188,7 +212,41 @@ class ResolverTests(unittest.TestCase):
     def test_summary_books_are_non_agency(self):
         for f, raw in (("Cyberspace_Operations_OP-5.json", "Cyberspace"),
                        ("MISO_OP-5.json", "MISO")):
-            self.assertEqual(self.r(f, raw)[0], "NONAGENCY")
+            self.assertEqual(self.r(f, raw), ("NONAGENCY", "raw_acronym"))
+        # A summary row with no recognized token still takes the override.
+        self.assertEqual(self.r("MISO_OP-5.json", "SOMETHING_NEW"),
+                         ("NONAGENCY", "file_override"))
+        self.assertEqual(self.r("MISO_OP-5.json", "FY2026"),
+                         ("NONAGENCY", "file_override"))
+
+    def test_summary_source_with_recognized_agency_alias_stops(self):
+        # Review round 1 (c10801): a named summary source arriving with an
+        # already-valid agency token must not bypass the summary
+        # classification. Both repro cases, plus every other agency alias.
+        for f, raw in (("Cyberspace_Operations_OP-5.json", "USCYBERCOM"),
+                       ("MISO_OP-5.json", "OSW")):
+            with self.assertRaises(etl.AgencyResolutionConflict):
+                self.r(f, raw)
+        doc = load_map()
+        for code, spec in doc["agencies"].items():
+            if code == doc["summary_code"]:
+                continue
+            for alias in spec.get("aliases") or []:
+                for f in ("Cyberspace_Operations_OP-5.json", "MISO_OP-5.json"):
+                    with self.assertRaises(etl.AgencyResolutionConflict,
+                                           msg=f"{f} {alias}"):
+                        self.r(f, alias)
+
+    def test_ordinary_precedence_unchanged_outside_summary_sources(self):
+        # Same raw tokens in ordinary books still resolve by raw acronym, and
+        # non-summary file overrides still lose to a row-level acronym.
+        self.assertEqual(self.r("USCYBERCOM_OP-5.json", "USCYBERCOM"),
+                         ("CYBERCOM", "raw_acronym"))
+        self.assertEqual(self.r("PB_2026_RDTE_VOL_5.xml", "OSW"),
+                         ("OSD", "raw_acronym"))
+        self.assertEqual(self.r("00-DHP_Vol_III_PB26.json", "00-DHP",
+                                ba_title="Navy Medical Readiness"),
+                         ("NAVY", "row_rule"))
 
 
 class CommittedSetTests(unittest.TestCase):
@@ -215,10 +273,42 @@ class CommittedSetTests(unittest.TestCase):
                          ("fact_budget_long.csv[agency_code]",
                           "dim_agency.csv[agency_code]", "many-to-one"))
 
-    def test_s3_grouping_rule_names_agency_code(self):
+    def test_s3_grouping_rule_requires_one_submission_and_one_basis(self):
+        # Review round 1: a filter on budget_year OR amount_basis is not
+        # enough; the emitted rule must require both, forbid cross-submission
+        # subtotals, and name agency_code.
         rule = self.schema["_grouping_rule"]
-        for word in ("agency_code", "budget_year", "amount_basis"):
-            self.assertIn(word, rule)
+        self.assertEqual(rule, etl.GROUPING_RULE_GUIDANCE)
+        self.assertIn("exactly one budget_year (the submission) AND exactly "
+                      "one amount_basis: filter on both before summing", rule)
+        self.assertIn("A filter on only one of the two is not enough", rule)
+        self.assertIn("no subtotal or grand total may add values across "
+                      "budget_year or across amount_basis", rule)
+        self.assertIn("summing one agency_code over budget_year is undefined",
+                      rule)
+        self.assertIn("same basis", rule)
+        lowered = rule.lower()
+        for unsafe in ("budget_year or amount_basis",
+                       "budget_year (the submission) or by amount_basis",
+                       "or by amount_basis"):
+            self.assertNotIn(unsafe, lowered)
+
+    def test_same_basis_spans_two_submissions(self):
+        # Why one basis is not enough: (agency_code, funding_fy, amount_basis)
+        # groups that carry two submissions' views of the same basis.
+        by = {}
+        for r in self.fact:
+            key = (r["agency_code"], r["funding_fy"], r["amount_basis"])
+            totals = by.setdefault(key, {})
+            totals[r["budget_year"]] = (totals.get(r["budget_year"], Decimal(0))
+                                        + Decimal(r["amount_musd"]))
+        multi = {k: v for k, v in by.items() if len(v) > 1}
+        self.assertEqual(len(multi), 10)
+        self.assertTrue(all(k[2] == "fydp_projection" for k in multi))
+        self.assertEqual(multi[("OSD", "2028", "fydp_projection")],
+                         {"2026": Decimal("0"), "2027": Decimal("29413.209")})
+        # The rule cites this very case, so a consumer can see why.
+        self.assertIn("29413.209", self.schema["_grouping_rule"])
 
     def test_no_lumped_or_default_keys(self):
         codes = {r["agency_code"] for r in self.fact}
@@ -382,6 +472,63 @@ class RegenerationTests(unittest.TestCase):
             n, s = got.get(key, (0, Decimal(0)))
             got[key] = (n + 1, s + Decimal(r["amount_musd"]))
         self.assertEqual(got, want)
+
+    def assert_build_stops_and_keeps_published(self, df=None, patch_rows=None):
+        """Build into a copy of the committed set; it must exit before the
+        swap and leave the published files byte-for-byte as they were."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "consumption"
+            shutil.copytree(CONSUME, out)
+            before = self.digests(out)
+            ctx = (mock.patch.object(etl, "_long_rows", patch_rows)
+                   if patch_rows else mock.patch.object(etl, "_long_rows",
+                                                        etl._long_rows))
+            log = io.StringIO()
+            with ctx, redirect_stdout(log), self.assertRaises(SystemExit):
+                etl.build_consumption_set(
+                    self.df if df is None else df, self.manifest,
+                    self.coverage, out_dir=out)
+            self.assertEqual(self.digests(out), before)
+            self.assertFalse((Path(tmp) / "consumption.tmp").exists())
+            return log.getvalue()
+
+    def test_j3_gate_stops_on_dropped_row(self):
+        real = etl._long_rows
+
+        def drop_one(df, coverage, resolve):
+            rows = real(df, coverage, resolve)
+            return rows[:-1]
+        log = self.assert_build_stops_and_keeps_published(patch_rows=drop_one)
+        self.assertIn("J3 raw group", log)
+
+    def test_j3_gate_stops_on_altered_amount(self):
+        real = etl._long_rows
+
+        def nudge(df, coverage, resolve):
+            rows = real(df, coverage, resolve)
+            rows[0] = dict(rows[0], amount_musd=etl._fmt6(
+                Decimal(rows[0]["amount_musd"]) + Decimal("0.000001")))
+            return rows
+        log = self.assert_build_stops_and_keeps_published(patch_rows=nudge)
+        self.assertIn("J3 raw group", log)
+
+    def test_j3_gate_stops_on_row_moved_between_raw_groups(self):
+        real = etl._long_rows
+
+        def relabel(df, coverage, resolve):
+            rows = real(df, coverage, resolve)
+            rows[0] = dict(rows[0], service_agency_acronym="NOT_A_RAW_GROUP")
+            return rows
+        log = self.assert_build_stops_and_keeps_published(patch_rows=relabel)
+        self.assertIn("J3 raw group", log)
+
+    def test_summary_conflict_stops_before_publish(self):
+        df = self.df.copy()
+        idx = df.index[df["source_file"] == "MISO_OP-5.json"]
+        self.assertGreater(len(idx), 0)
+        df.loc[idx[0], "service_agency_acronym"] = "OSW"
+        log = self.assert_build_stops_and_keeps_published(df=df)
+        self.assertIn("named summary source", log)
 
     def test_raw_labels_preserved(self):
         raw = {r.record_id: r.service_agency_acronym

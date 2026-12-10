@@ -1,5 +1,5 @@
 {
-  "_schema": "odba/dbdp-121/dim-agency-map/2",
+  "_schema": "odba/dbdp-121/dim-agency-map/3",
   "_authority": "DBDP-121 design c10756 as revised by c10762; Peter decisions c10773, c10778, c10796, c10797; SWITCH seed c10777; OpenAI APPROVE c10801",
   "_governance": "Curation is ADDITIVE, never replacement: the raw service_agency_acronym and service_agency_name stay on every row. agency_code is the reporting organization that submits the exhibit line (who), never an account or appropriation (what). mission_portfolio values come only from Peter's SWITCH seed or his written word; everything else stays in the declared default portfolio and is reported. Changes are versioned with the repository and reviewed like code.",
   "_resolution_order": [
@@ -8,9 +8,11 @@
     "file_overrides[source_file]",
     "normalized filename token in an agency's aliases",
     "name_aliases[service_agency_name], exact; department-level labels rejected",
-    "default_code, printed every run"
+    "default_code, printed every run",
+    "summary guard: a named summary source (a file_override to summary_code) resolves only to summary_code; a row there whose raw acronym names another agency stops the run before anything is published (c10801, review round 1)"
   ],
   "default_code": "UNASSIGNED",
+  "summary_code": "NONAGENCY",
   "portfolios": [
     {
       "name": "Warfighting & Operational",

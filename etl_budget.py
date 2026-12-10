@@ -29,6 +29,7 @@ import shutil
 import hashlib
 import unicodedata
 import defusedxml.ElementTree as ET  # DBDP-39: defense-in-depth against XXE/entity-expansion
+from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -867,15 +868,20 @@ BASIS_LIFECYCLE_SCOPE = "Budget Request"
 # The grouping rule travels with the artifact the consumer actually opens
 # (AR c10618 binding note 3 / c10531).
 GROUPING_RULE_GUIDANCE = (
-    "Cross-submission aggregation of amount_musd is undefined by policy "
-    "without a budget_year or amount_basis filter: one absolute fiscal year "
-    "may carry several submissions' views of itself (e.g. FY2026 appears as "
-    "the FY26 request and as the FY27 current-year estimate). Filter by "
-    "budget_year (the submission) or by amount_basis before summing. "
-    "This holds within one agency_code too (DBDP-121 S3): agency_code "
-    "groups an agency across submissions, so summing one agency_code over "
-    "budget_year is undefined (e.g. agency_code OSD for funding_fy 2026 "
-    "carries the FY26 request and the FY27 estimate as separate views)."
+    "A scalar total of amount_musd is defined only within exactly one "
+    "budget_year (the submission) AND exactly one amount_basis: filter on "
+    "both before summing. A filter on only one of the two is not enough. "
+    "One absolute fiscal year can carry several submissions' views of "
+    "itself, with different bases (e.g. FY2026 is the FY26 request and the "
+    "FY27 current-year estimate) or with the same basis (e.g. FY2028 "
+    "fydp_projection is in both the BY2026 and BY2027 submissions). A "
+    "labeled comparison may show each budget_year side by side, but no "
+    "subtotal or grand total may add values across budget_year or across "
+    "amount_basis. This holds within one agency_code too (DBDP-121 S3): "
+    "agency_code groups an agency across submissions, so summing one "
+    "agency_code over budget_year is undefined (e.g. agency_code OSD for "
+    "funding_fy 2028 fydp_projection is 0 in BY2026 and 29413.209 in "
+    "BY2027; those are two submissions' views, not one total)."
 )
 
 
@@ -900,7 +906,7 @@ def amount_basis_for(funding_fy, budget_year):
 # agency_code is the reporting organization that submits the exhibit line
 # (who), never a funding account (what). Resolution is per row, content-only,
 # deterministic, first tier wins; no fuzzy matching, no run-time inference.
-AGENCY_MAP_SCHEMA      = "odba/dbdp-121/dim-agency-map/2"
+AGENCY_MAP_SCHEMA      = "odba/dbdp-121/dim-agency-map/3"
 AGENCY_RESOLUTION_TIERS = ("row_rule", "raw_acronym", "file_override",
                            "filename_token", "name_alias", "default")
 ROW_RULE_FIELDS        = ("budget_activity_title",)
@@ -912,7 +918,7 @@ _FILENAME_FAMILY_TOKENS = frozenset({"PROC", "RDTE", "VOL", "VOL1", "VOL2",
 
 
 def validate_dim_agency_map(doc):
-    """Return a list of hard-fail problems in a v2 agency map (c10756 s3.3).
+    """Return a list of hard-fail problems in a v3 agency map (c10756 s3.3).
 
     Empty list = valid. Warnings (unused codes) are reported by the builder,
     not here, because they depend on the data.
@@ -939,6 +945,15 @@ def validate_dim_agency_map(doc):
         problems.append(f"default_code {default_code!r} is not a declared agency")
     elif agencies[default_code].get("mission_portfolio") != default_portfolio:
         problems.append("default_code must sit in default_portfolio")
+    # summary_code: the approved classification for named cross-agency
+    # summary sources (Peter c10796 item 1; enforced per c10801).
+    summary_code = doc.get("summary_code")
+    if summary_code not in agencies:
+        problems.append(f"summary_code {summary_code!r} is not a declared agency")
+    elif summary_code == default_code:
+        problems.append("summary_code must not be the default_code")
+    summary_files = {f for f, spec in (doc.get("file_overrides") or {}).items()
+                     if spec.get("agency_code") == summary_code}
     non_identifying = set(doc.get("non_identifying_raw") or [])
     alias_owner = {}
     for code, spec in agencies.items():
@@ -973,6 +988,10 @@ def validate_dim_agency_map(doc):
                             f"{rule.get('agency_code')!r}")
         if not str(rule.get("basis") or "").strip():
             problems.append(f"row_rules {k}: empty basis")
+        if rule.get("source_file") in summary_files:
+            problems.append(f"row_rules {k}: {rule.get('source_file')!r} is a "
+                            f"named summary source; it resolves only to "
+                            f"{summary_code!r}")
     for fname, spec in (doc.get("file_overrides") or {}).items():
         if spec.get("agency_code") not in agencies:
             problems.append(f"file_overrides {fname!r}: unknown agency_code "
@@ -1028,11 +1047,21 @@ def normalized_filename_token(fname, non_identifying=()):
     return ""
 
 
+class AgencyResolutionConflict(ValueError):
+    """A named summary source produced a code other than summary_code."""
+
+
 def make_agency_resolver(doc):
     """Return resolve(source_file, raw_acronym, agency_name, row_fields).
 
     row_fields maps ROW_RULE_FIELDS to the wide row's values. Returns
     (agency_code, agency_resolution). First tier that matches wins (c10762).
+
+    Summary guard (c10801, DBDP-121 review round 1): a named summary source
+    (a file_override to summary_code) can only resolve to summary_code. If a
+    row in one carries a raw acronym that names another agency, resolve raises
+    AgencyResolutionConflict instead of choosing either owner; the builder
+    stops before publishing. Ordinary precedence is unchanged elsewhere.
     """
     non_identifying = frozenset(doc.get("non_identifying_raw") or [])
     alias_to_code = {}
@@ -1046,8 +1075,20 @@ def make_agency_resolver(doc):
                       for f, spec in (doc.get("file_overrides") or {}).items()}
     name_aliases = dict(doc.get("name_aliases") or {})
     default_code = doc["default_code"]
+    summary_code = doc["summary_code"]
+    summary_files = frozenset(f for f, code in file_overrides.items()
+                              if code == summary_code)
 
     def resolve(source_file, raw_acronym, agency_name, row_fields):
+        code, tier = _resolve(source_file, raw_acronym, agency_name, row_fields)
+        if source_file in summary_files and code != summary_code:
+            raise AgencyResolutionConflict(
+                f"{source_file!r} is a named summary source (resolves only to "
+                f"{summary_code!r}) but raw acronym {raw_acronym!r} resolved to "
+                f"{code!r} by {tier}")
+        return code, tier
+
+    def _resolve(source_file, raw_acronym, agency_name, row_fields):
         if source_file in rule_files:
             for field in ROW_RULE_FIELDS:
                 code = row_rules.get((source_file, field, row_fields.get(field)))
@@ -1075,32 +1116,12 @@ def _text(value):
     return str(value)
 
 
-def build_consumption_set(df, manifest, coverage, out_dir=None,
-                          agency_map_path=None):
-    """Generate the DBDP-114 star-schema export. Returns a summary dict.
+def _long_rows(df, coverage, resolve_agency):
+    """Coverage-respecting unpivot of the wide table into fact_budget_long rows.
 
-    Called ONLY after the assertion block has passed. Writes atomically.
+    Raises AgencyResolutionConflict from the resolver; exits on a budget_year
+    with no coverage entry.
     """
-    out_dir = Path(out_dir) if out_dir else CONSUMPTION_DIR
-    agency_map = load_dim_agency_map(agency_map_path)
-    resolve_agency = make_agency_resolver(agency_map)
-
-    # ── G1 (AR c10618 note 1 / Amendment 114-D): fail closed on non-BR ──────
-    # Checked BEFORE any row is generated and before anything is published.
-    stages = df["data_lifecycle_stage"].fillna("")
-    offenders = df.index[stages != BASIS_LIFECYCLE_SCOPE]
-    if len(offenders) > 0:
-        first = df.loc[offenders[0]]
-        print(f"  [FATAL] consumption layer: {len(offenders):,} row(s) carry a "
-              f"data_lifecycle_stage outside {BASIS_LIFECYCLE_SCOPE!r} — "
-              f"amount_basis is Budget-Request-scoped until a non-BR mapping is "
-              f"designed (B1-3/B5), so these rows must NOT be emitted with any "
-              f"basis (AR c10618 binding note 1). First offender: "
-              f"record_id={first['record_id']!r} source_file={first['source_file']!r} "
-              f"stage={first['data_lifecycle_stage']!r}")
-        sys.exit(1)
-
-    # ── fact_budget_long — coverage-respecting unpivot ──────────────────────
     fact_rows = []
     for row in df.itertuples(index=False):
         year = int(row.budget_year)
@@ -1138,6 +1159,82 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
                                          or row.funding_type != row.funding_type
                                          else row.funding_type,
             })
+    return fact_rows
+
+
+def _j3_conservation_problems(df, coverage, fact_rows, limit=5):
+    """J3 (c10762): raw-group row count and Decimal total, wide vs long.
+
+    Recomputed from the wide table column by column, independently of
+    _long_rows, and compared per (service_agency_acronym, budget_year,
+    funding_fy, amount_basis). Returns problem strings; empty = conserved.
+    """
+    want = {}
+    years = df["budget_year"].astype(int)
+    raws = df["service_agency_acronym"].map(_text)
+    for col in ABSOLUTE_COST_COLUMNS:
+        ffy = int(col.removeprefix("cost_fy"))
+        values = df[col]
+        for i in range(len(df)):
+            year = int(years.iat[i])
+            spec = coverage.get(year)
+            if spec is None or col not in spec["covered"]:
+                continue
+            value = values.iat[i]
+            if value is None or value != value:
+                continue
+            key = (raws.iat[i], year, ffy, amount_basis_for(ffy, year))
+            n, total = want.get(key, (0, Decimal(0)))
+            want[key] = (n + 1, total + Decimal(format(float(value), ".6f")))
+    got = {}
+    for r in fact_rows:
+        key = (_text(r["service_agency_acronym"]), int(r["budget_year"]),
+               int(r["funding_fy"]), r["amount_basis"])
+        n, total = got.get(key, (0, Decimal(0)))
+        got[key] = (n + 1, total + Decimal(r["amount_musd"]))
+    problems = []
+    for key in sorted(set(want) | set(got), key=str):
+        w, g = want.get(key, (0, Decimal(0))), got.get(key, (0, Decimal(0)))
+        if w != g:
+            problems.append(f"J3 raw group {key}: wide {w[0]} row(s) "
+                            f"{w[1]} vs long {g[0]} row(s) {g[1]}")
+    if len(problems) > limit:
+        problems = problems[:limit] + [f"J3 ... and {len(problems) - limit} more"]
+    return problems
+
+
+def build_consumption_set(df, manifest, coverage, out_dir=None,
+                          agency_map_path=None):
+    """Generate the DBDP-114 star-schema export. Returns a summary dict.
+
+    Called ONLY after the assertion block has passed. Writes atomically.
+    """
+    out_dir = Path(out_dir) if out_dir else CONSUMPTION_DIR
+    agency_map = load_dim_agency_map(agency_map_path)
+    resolve_agency = make_agency_resolver(agency_map)
+
+    # ── G1 (AR c10618 note 1 / Amendment 114-D): fail closed on non-BR ──────
+    # Checked BEFORE any row is generated and before anything is published.
+    stages = df["data_lifecycle_stage"].fillna("")
+    offenders = df.index[stages != BASIS_LIFECYCLE_SCOPE]
+    if len(offenders) > 0:
+        first = df.loc[offenders[0]]
+        print(f"  [FATAL] consumption layer: {len(offenders):,} row(s) carry a "
+              f"data_lifecycle_stage outside {BASIS_LIFECYCLE_SCOPE!r} — "
+              f"amount_basis is Budget-Request-scoped until a non-BR mapping is "
+              f"designed (B1-3/B5), so these rows must NOT be emitted with any "
+              f"basis (AR c10618 binding note 1). First offender: "
+              f"record_id={first['record_id']!r} source_file={first['source_file']!r} "
+              f"stage={first['data_lifecycle_stage']!r}")
+        sys.exit(1)
+
+    # ── fact_budget_long — coverage-respecting unpivot ──────────────────────
+    try:
+        fact_rows = _long_rows(df, coverage, resolve_agency)
+    except AgencyResolutionConflict as exc:
+        print(f"  [FATAL] consumption layer: {exc} (DBDP-121 c10801 summary "
+              f"guard; nothing published)")
+        sys.exit(1)
 
     # V7 — provenance non-empty, asserted by the generator itself
     bad_prov = [r for r in fact_rows
@@ -1192,6 +1289,7 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
             join_fail.append(f"non-identifying raw value resolved as an alias: "
                              f"{r['record_id']}")
             break
+    join_fail.extend(_j3_conservation_problems(df, coverage, fact_rows))
     if join_fail:
         for msg in join_fail:
             print(f"  [FATAL] consumption layer: {msg} (DBDP-121 c10762)")
