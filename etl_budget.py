@@ -871,7 +871,11 @@ GROUPING_RULE_GUIDANCE = (
     "without a budget_year or amount_basis filter: one absolute fiscal year "
     "may carry several submissions' views of itself (e.g. FY2026 appears as "
     "the FY26 request and as the FY27 current-year estimate). Filter by "
-    "budget_year (the submission) or by amount_basis before summing."
+    "budget_year (the submission) or by amount_basis before summing. "
+    "This holds within one agency_code too (DBDP-121 S3): agency_code "
+    "groups an agency across submissions, so summing one agency_code over "
+    "budget_year is undefined (e.g. agency_code OSD for funding_fy 2026 "
+    "carries the FY26 request and the FY27 estimate as separate views)."
 )
 
 
@@ -892,12 +896,104 @@ def amount_basis_for(funding_fy, budget_year):
     return "fydp_projection"
 
 
-def load_dim_agency_map(path=None):
-    """Load the curated agency map (c10575; DBDP-121 governance).
+# ── DBDP-121: agency_code resolver (design c10756 as revised by c10762) ─────
+# agency_code is the reporting organization that submits the exhibit line
+# (who), never a funding account (what). Resolution is per row, content-only,
+# deterministic, first tier wins; no fuzzy matching, no run-time inference.
+AGENCY_MAP_SCHEMA      = "odba/dbdp-121/dim-agency-map/2"
+AGENCY_RESOLUTION_TIERS = ("row_rule", "raw_acronym", "file_override",
+                           "filename_token", "name_alias", "default")
+ROW_RULE_FIELDS        = ("budget_activity_title",)
+# Department-level labels name no single agency (c10756 s3.2 tier 3).
+DEPARTMENT_LABELS      = frozenset({"department of war", "department of defense"})
+_AGENCY_CODE_RE        = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_FILENAME_FAMILY_TOKENS = frozenset({"PROC", "RDTE", "VOL", "VOL1", "VOL2",
+                                     "VOL3", "VOL4", "VOL5", "VOL2B"})
 
-    Curation is ADDITIVE, never replacement: the raw service_agency_name stays
-    untouched on the wide table. Any acronym absent from the map resolves to
-    the EXPLICIT default bucket and is reported — never silently blanked.
+
+def validate_dim_agency_map(doc):
+    """Return a list of hard-fail problems in a v2 agency map (c10756 s3.3).
+
+    Empty list = valid. Warnings (unused codes) are reported by the builder,
+    not here, because they depend on the data.
+    """
+    problems = []
+    if doc.get("_schema") != AGENCY_MAP_SCHEMA:
+        problems.append(f"_schema must be {AGENCY_MAP_SCHEMA!r}, got "
+                        f"{doc.get('_schema')!r}")
+    portfolios = doc.get("portfolios") or []
+    names = [p.get("name") for p in portfolios]
+    sorts = [p.get("sort") for p in portfolios]
+    if len(set(names)) != len(names):
+        problems.append("portfolios: duplicate name")
+    if len(set(sorts)) != len(sorts) or not all(isinstance(x, int) for x in sorts):
+        problems.append("portfolios: sort values must be unique integers")
+    default_portfolio = doc.get("default_portfolio")
+    if default_portfolio not in names:
+        problems.append(f"default_portfolio {default_portfolio!r} not in portfolios")
+    elif sorts and max(sorts) != sorts[names.index(default_portfolio)]:
+        problems.append("default_portfolio must sort last (Peter, c10778 item 6)")
+    agencies = doc.get("agencies") or {}
+    default_code = doc.get("default_code")
+    if default_code not in agencies:
+        problems.append(f"default_code {default_code!r} is not a declared agency")
+    elif agencies[default_code].get("mission_portfolio") != default_portfolio:
+        problems.append("default_code must sit in default_portfolio")
+    non_identifying = set(doc.get("non_identifying_raw") or [])
+    alias_owner = {}
+    for code, spec in agencies.items():
+        if not _AGENCY_CODE_RE.match(code):
+            problems.append(f"agency code {code!r} must match {_AGENCY_CODE_RE.pattern}")
+        for field in ("agency_name_canonical", "mission_portfolio", "basis"):
+            if not str(spec.get(field) or "").strip():
+                problems.append(f"agency {code!r}: empty {field}")
+        if spec.get("mission_portfolio") not in names:
+            problems.append(f"agency {code!r}: portfolio "
+                            f"{spec.get('mission_portfolio')!r} not in portfolios")
+        for alias in spec.get("aliases") or []:
+            if alias in non_identifying:
+                problems.append(f"agency {code!r}: alias {alias!r} is listed in "
+                                f"non_identifying_raw and can never be an alias")
+            key = alias.casefold()
+            if key in alias_owner and alias_owner[key] != code:
+                problems.append(f"alias {alias!r} claimed by both "
+                                f"{alias_owner[key]!r} and {code!r}")
+            alias_owner[key] = code
+    seen_rules = set()
+    for rule in doc.get("row_rules") or []:
+        k = (rule.get("source_file"), rule.get("field"), rule.get("value"))
+        if k in seen_rules:
+            problems.append(f"row_rules: duplicate {k}")
+        seen_rules.add(k)
+        if rule.get("field") not in ROW_RULE_FIELDS:
+            problems.append(f"row_rules: field {rule.get('field')!r} not in "
+                            f"{ROW_RULE_FIELDS}")
+        if rule.get("agency_code") not in agencies:
+            problems.append(f"row_rules {k}: unknown agency_code "
+                            f"{rule.get('agency_code')!r}")
+        if not str(rule.get("basis") or "").strip():
+            problems.append(f"row_rules {k}: empty basis")
+    for fname, spec in (doc.get("file_overrides") or {}).items():
+        if spec.get("agency_code") not in agencies:
+            problems.append(f"file_overrides {fname!r}: unknown agency_code "
+                            f"{spec.get('agency_code')!r}")
+        if not str(spec.get("basis") or "").strip():
+            problems.append(f"file_overrides {fname!r}: empty basis")
+    for label, code in (doc.get("name_aliases") or {}).items():
+        if label.strip().casefold() in DEPARTMENT_LABELS:
+            problems.append(f"name_aliases: department-level label {label!r} "
+                            f"names no single agency (c10756 s3.2)")
+        if code not in agencies:
+            problems.append(f"name_aliases {label!r}: unknown agency_code {code!r}")
+    return problems
+
+
+def load_dim_agency_map(path=None):
+    """Load and validate the curated agency map (DBDP-121 v2). Hard-fails.
+
+    Curation is ADDITIVE, never replacement: the raw service_agency_acronym and
+    service_agency_name stay on every row. A row no rule identifies resolves to
+    the declared default code and is reported, never silently blanked.
     """
     path = Path(path) if path else DIM_AGENCY_MAP
     if not path.exists():
@@ -907,22 +1003,87 @@ def load_dim_agency_map(path=None):
         sys.exit(1)
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
-    mapping = doc.get("mapping", {})
-    for acronym, spec in mapping.items():
-        missing = sorted({"agency_name_canonical", "mission_portfolio"} - set(spec))
-        if missing:
-            print(f"  [FATAL] agency map entry {acronym!r} missing {missing}")
-            sys.exit(1)
-    return mapping
+    problems = validate_dim_agency_map(doc)
+    if problems:
+        for problem in problems:
+            print(f"  [FATAL] agency map: {problem}")
+        sys.exit(1)
+    return doc
 
 
-def build_consumption_set(df, manifest, coverage, out_dir=None):
+def normalized_filename_token(fname, non_identifying=()):
+    """First agency-bearing filename token (c10756 s3.2 tier 2 / c10762 tier 4).
+
+    Drops a leading FY<yyyy>_ and a leading <n>- prefix, skips the exhibit
+    family tokens (PROC, RDTE, VOL*) and raw values that name no agency.
+    """
+    stem = re.sub(r"^FY\d{4}_", "", Path(fname).stem)
+    for part in stem.split("_"):
+        if part.upper() in _FILENAME_FAMILY_TOKENS:
+            continue
+        token = re.sub(r"^\d+-", "", part)
+        if not token or token in non_identifying:
+            continue
+        return token
+    return ""
+
+
+def make_agency_resolver(doc):
+    """Return resolve(source_file, raw_acronym, agency_name, row_fields).
+
+    row_fields maps ROW_RULE_FIELDS to the wide row's values. Returns
+    (agency_code, agency_resolution). First tier that matches wins (c10762).
+    """
+    non_identifying = frozenset(doc.get("non_identifying_raw") or [])
+    alias_to_code = {}
+    for code, spec in doc["agencies"].items():
+        for alias in spec.get("aliases") or []:
+            alias_to_code[alias] = code
+    row_rules = {(r["source_file"], r["field"], r["value"]): r["agency_code"]
+                 for r in doc.get("row_rules") or []}
+    rule_files = {r["source_file"] for r in doc.get("row_rules") or []}
+    file_overrides = {f: spec["agency_code"]
+                      for f, spec in (doc.get("file_overrides") or {}).items()}
+    name_aliases = dict(doc.get("name_aliases") or {})
+    default_code = doc["default_code"]
+
+    def resolve(source_file, raw_acronym, agency_name, row_fields):
+        if source_file in rule_files:
+            for field in ROW_RULE_FIELDS:
+                code = row_rules.get((source_file, field, row_fields.get(field)))
+                if code:
+                    return code, "row_rule"
+        if raw_acronym and raw_acronym not in non_identifying \
+                and raw_acronym in alias_to_code:
+            return alias_to_code[raw_acronym], "raw_acronym"
+        if source_file in file_overrides:
+            return file_overrides[source_file], "file_override"
+        token = normalized_filename_token(source_file, non_identifying)
+        if token in alias_to_code:
+            return alias_to_code[token], "filename_token"
+        if agency_name in name_aliases:
+            return name_aliases[agency_name], "name_alias"
+        return default_code, "default"
+
+    return resolve
+
+
+def _text(value):
+    """Wide-table text cell as a plain string ('' for None/NaN)."""
+    if value is None or (isinstance(value, float) and value != value):
+        return ""
+    return str(value)
+
+
+def build_consumption_set(df, manifest, coverage, out_dir=None,
+                          agency_map_path=None):
     """Generate the DBDP-114 star-schema export. Returns a summary dict.
 
     Called ONLY after the assertion block has passed. Writes atomically.
     """
     out_dir = Path(out_dir) if out_dir else CONSUMPTION_DIR
-    agency_map = load_dim_agency_map()
+    agency_map = load_dim_agency_map(agency_map_path)
+    resolve_agency = make_agency_resolver(agency_map)
 
     # ── G1 (AR c10618 note 1 / Amendment 114-D): fail closed on non-BR ──────
     # Checked BEFORE any row is generated and before anything is published.
@@ -943,6 +1104,11 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
     fact_rows = []
     for row in df.itertuples(index=False):
         year = int(row.budget_year)
+        # DBDP-121: per-row agency_code + resolution evidence (c10762)
+        agency_code, agency_resolution = resolve_agency(
+            row.source_file, _text(row.service_agency_acronym),
+            _text(row.service_agency_name),
+            {f: _text(getattr(row, f)) for f in ROW_RULE_FIELDS})
         spec = coverage.get(year)
         if spec is None:
             print(f"  [FATAL] consumption layer: budget_year {year} has no "
@@ -960,6 +1126,8 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
                 "record_id":             row.record_id,
                 "source_file":           row.source_file,
                 "service_agency_acronym": row.service_agency_acronym,
+                "agency_code":           agency_code,
+                "agency_resolution":     agency_resolution,
                 "budget_year":           year,
                 "data_vintage":          row.data_vintage,
                 "data_lifecycle_stage":  row.data_lifecycle_stage,
@@ -980,16 +1148,54 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
               f"non-negotiable (c10575 V7)")
         sys.exit(1)
 
-    # ── dim_agency ──────────────────────────────────────────────────────────
-    acronyms = sorted({r["service_agency_acronym"] for r in fact_rows})
-    unmapped = [a for a in acronyms if a not in agency_map]
-    dim_agency = [{
-        "agency_acronym":        a,
-        "agency_name_canonical": agency_map.get(a, {}).get(
-            "agency_name_canonical", UNASSIGNED_BUCKET),
-        "mission_portfolio":     agency_map.get(a, {}).get(
-            "mission_portfolio", UNASSIGNED_BUCKET),
-    } for a in acronyms]
+    # ── dim_agency (DBDP-121: one row per agency_code) ──────────────────────
+    agencies = agency_map["agencies"]
+    portfolio_sort = {p["name"]: p["sort"] for p in agency_map["portfolios"]}
+    raw_by_code = {}
+    for r in fact_rows:
+        raw_by_code.setdefault(r["agency_code"], set()).add(
+            r["service_agency_acronym"] or "")
+    dim_agency = []
+    for code in sorted(raw_by_code):
+        spec = agencies[code]
+        dim_agency.append({
+            "agency_code":           code,
+            "agency_name_canonical": spec["agency_name_canonical"],
+            "mission_portfolio":     spec["mission_portfolio"],
+            "mission_portfolio_sort": portfolio_sort[spec["mission_portfolio"]],
+            "raw_acronyms":          ";".join(sorted(raw_by_code[code])),
+        })
+    # Reported every run, never silent (c10575; c10756 s3.2 tier 6).
+    unmapped = [d["agency_code"] for d in dim_agency
+                if d["mission_portfolio"] == agency_map["default_portfolio"]]
+    default_files = sorted({r["source_file"] for r in fact_rows
+                            if r["agency_resolution"] == "default"})
+    unused_codes = sorted(set(agencies) - set(raw_by_code)
+                          - {agency_map["default_code"]})
+
+    # ── J1-J3 join proof (c10762), BLOCKING, before anything is published ──
+    dim_codes = [d["agency_code"] for d in dim_agency]
+    join_fail = []
+    if len(set(dim_codes)) != len(dim_codes):
+        join_fail.append("J1 dim_agency is not unique on agency_code")
+    dim_set = set(dim_codes)
+    orphan = sum(1 for r in fact_rows if r["agency_code"] not in dim_set)
+    if orphan:
+        join_fail.append(f"J2 {orphan:,} fact row(s) match no dim_agency row")
+    bad_tier = sorted({r["agency_resolution"] for r in fact_rows}
+                      - set(AGENCY_RESOLUTION_TIERS))
+    if bad_tier:
+        join_fail.append(f"agency_resolution outside the declared tiers: {bad_tier}")
+    for r in fact_rows:
+        if r["service_agency_acronym"] in set(agency_map.get(
+                "non_identifying_raw") or []) and r["agency_resolution"] == "raw_acronym":
+            join_fail.append(f"non-identifying raw value resolved as an alias: "
+                             f"{r['record_id']}")
+            break
+    if join_fail:
+        for msg in join_fail:
+            print(f"  [FATAL] consumption layer: {msg} (DBDP-121 c10762)")
+        sys.exit(1)
 
     # ── dim_budget_cycle — a VERBATIM manifest projection, nothing computed ─
     dim_cycle = []
@@ -1051,9 +1257,16 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
 
     # ── the type contract (V5 / Amendment 114-C two-way closure) ────────────
     schema = {
-        "_schema": "odba/dbdp-114/consumption-contract/1",
-        "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628",
+        "_schema": "odba/dbdp-114/consumption-contract/2",
+        "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628; "
+                      "DBDP-121 c10756 as revised by c10762 (agency_code re-key)",
         "_grouping_rule": GROUPING_RULE_GUIDANCE,
+        "_relationships": [{
+            "from": "fact_budget_long.csv[agency_code]",
+            "to": "dim_agency.csv[agency_code]",
+            "cardinality": "many-to-one",
+            "cross_filter": "single (dim_agency filters fact_budget_long)",
+        }],
         "_formats": {
             "Decimal Number": "fixed-point, exactly 6 decimal places, '.' "
                               "decimal separator, no thousands separator, no "
@@ -1067,17 +1280,20 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
                 "grain": ["record_id", "data_vintage", "funding_fy"],
                 "columns": {
                     "record_id": "Text", "source_file": "Text",
-                    "service_agency_acronym": "Text", "budget_year": "Whole Number",
+                    "service_agency_acronym": "Text", "agency_code": "Text",
+                    "agency_resolution": "Text", "budget_year": "Whole Number",
                     "data_vintage": "Date", "data_lifecycle_stage": "Text",
                     "funding_fy": "Whole Number", "amount_musd": "Decimal Number",
                     "amount_basis": "Text", "funding_type": "Text",
                 },
             },
             "dim_agency.csv": {
-                "grain": ["agency_acronym"],
-                "columns": {"agency_acronym": "Text",
+                "grain": ["agency_code"],
+                "columns": {"agency_code": "Text",
                             "agency_name_canonical": "Text",
-                            "mission_portfolio": "Text"},
+                            "mission_portfolio": "Text",
+                            "mission_portfolio_sort": "Whole Number",
+                            "raw_acronyms": "Text"},
             },
             "dim_budget_cycle.csv": {
                 "grain": ["source_file"],
@@ -1149,21 +1365,29 @@ def build_consumption_set(df, manifest, coverage, out_dir=None):
                 shutil.move(str(fresh), str(out_dir / fresh.name))
             shutil.rmtree(tmp, ignore_errors=True)
             return _consumption_summary(fact_rows, dim_agency, dim_cycle,
-                                        dim_hier, unmapped)
+                                        dim_hier, unmapped, default_files,
+                                        unused_codes)
     tmp.rename(out_dir)
     if retired.exists():
         shutil.rmtree(retired, ignore_errors=True)
 
-    return _consumption_summary(fact_rows, dim_agency, dim_cycle, dim_hier, unmapped)
+    return _consumption_summary(fact_rows, dim_agency, dim_cycle, dim_hier,
+                                unmapped, default_files, unused_codes)
 
 
-def _consumption_summary(fact_rows, dim_agency, dim_cycle, dim_hier, unmapped):
+def _consumption_summary(fact_rows, dim_agency, dim_cycle, dim_hier, unmapped,
+                         default_files=(), unused_codes=()):
     return {
+        "default_files": list(default_files),
+        "unused_agency_codes": list(unused_codes),
+        "resolution_counts": {t: sum(1 for r in fact_rows
+                                     if r["agency_resolution"] == t)
+                              for t in AGENCY_RESOLUTION_TIERS},
         "fact_rows": len(fact_rows),
         "dim_agency": len(dim_agency),
         "dim_budget_cycle": len(dim_cycle),
         "dim_program_hierarchy": len(dim_hier),
-        "unmapped_acronyms": unmapped,
+        "unmapped_acronyms": unmapped,   # agency_codes in the default portfolio
         "basis_counts": {b: sum(1 for r in fact_rows if r["amount_basis"] == b)
                          for b in sorted({r["amount_basis"] for r in fact_rows})},
     }
@@ -3117,15 +3341,27 @@ def main():
     print(f"  dim_agency              : {summary['dim_agency']:,} rows")
     print(f"  dim_budget_cycle        : {summary['dim_budget_cycle']:,} rows")
     print(f"  dim_program_hierarchy   : {summary['dim_program_hierarchy']:,} rows")
-    # The unmapped list is printed EVERY run — never silent (c10575; V3).
+    # The unmapped lists are printed EVERY run — never silent (c10575; V3;
+    # DBDP-121 c10756 s3.2 tier 6).
+    res = ", ".join(f"{t}={n:,}" for t, n in summary["resolution_counts"].items())
+    print(f"  agency_resolution       : {res}")
     unmapped = summary["unmapped_acronyms"]
     if unmapped:
-        print(f"  [NOTICE] {len(unmapped)} acronym(s) resolve to "
-              f"{UNASSIGNED_BUCKET!r} (curation pending, {DIM_AGENCY_MAP.name}):")
+        print(f"  [NOTICE] {len(unmapped)} agency_code(s) in "
+              f"{UNASSIGNED_BUCKET!r} (portfolio curation pending, "
+              f"{DIM_AGENCY_MAP.name}):")
         for i in range(0, len(unmapped), 10):
             print(f"           {', '.join(unmapped[i:i + 10])}")
     else:
-        print(f"  all acronyms mapped     : 0 in {UNASSIGNED_BUCKET!r}")
+        print(f"  all agency_codes mapped : 0 in {UNASSIGNED_BUCKET!r}")
+    if summary["default_files"]:
+        print(f"  [NOTICE] rows no rule identifies (agency_code UNASSIGNED), "
+              f"by source file:")
+        for fname in summary["default_files"]:
+            print(f"           {fname}")
+    if summary["unused_agency_codes"]:
+        print(f"  [WARN] map codes no row uses: "
+              f"{', '.join(summary['unused_agency_codes'])}")
     print(f"  Saved  ->  {CONSUMPTION_DIR}")
 
     print()

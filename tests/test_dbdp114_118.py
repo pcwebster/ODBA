@@ -420,18 +420,18 @@ def section_114(df, coverage, manifest):
          f"excluded pairs checked; phantom rows={phantom or 'none'}")
 
     # ── V3 referential integrity + unmapped reporting ───────────────────────
-    agency = {r["agency_acronym"]: r for r in read_csv("dim_agency.csv")}
+    agency = {r["agency_code"]: r for r in read_csv("dim_agency.csv")}
     cycle = {r["source_file"]: r for r in read_csv("dim_budget_cycle.csv")}
     hier = {r["record_id"]: r for r in read_csv("dim_program_hierarchy.csv")}
     orphans = [r for r in long_rows
-               if r["service_agency_acronym"] not in agency
+               if r["agency_code"] not in agency      # DBDP-121 re-key
                or r["source_file"] not in cycle
                or r["record_id"] not in hier]
     unmapped = [a for a, r in agency.items()
                 if r["mission_portfolio"] == etl.UNASSIGNED_BUCKET]
     case(T, "V3 referential integrity", not orphans,
          f"0 orphan fact rows across 3 dims; "
-         f"{len(unmapped)} acronym(s) in the explicit "
+         f"{len(unmapped)} agency_code(s) in the explicit "
          f"{etl.UNASSIGNED_BUCKET!r} bucket (reported every run, never silent)")
 
     # ── V5 type contract + 114-C two-way closure ────────────────────────────

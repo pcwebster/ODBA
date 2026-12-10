@@ -1,7 +1,15 @@
 {
-  "_schema": "odba/dbdp-114/consumption-contract/1",
-  "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628",
-  "_grouping_rule": "Cross-submission aggregation of amount_musd is undefined by policy without a budget_year or amount_basis filter: one absolute fiscal year may carry several submissions' views of itself (e.g. FY2026 appears as the FY26 request and as the FY27 current-year estimate). Filter by budget_year (the submission) or by amount_basis before summing.",
+  "_schema": "odba/dbdp-114/consumption-contract/2",
+  "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628; DBDP-121 c10756 as revised by c10762 (agency_code re-key)",
+  "_grouping_rule": "Cross-submission aggregation of amount_musd is undefined by policy without a budget_year or amount_basis filter: one absolute fiscal year may carry several submissions' views of itself (e.g. FY2026 appears as the FY26 request and as the FY27 current-year estimate). Filter by budget_year (the submission) or by amount_basis before summing. This holds within one agency_code too (DBDP-121 S3): agency_code groups an agency across submissions, so summing one agency_code over budget_year is undefined (e.g. agency_code OSD for funding_fy 2026 carries the FY26 request and the FY27 estimate as separate views).",
+  "_relationships": [
+    {
+      "from": "fact_budget_long.csv[agency_code]",
+      "to": "dim_agency.csv[agency_code]",
+      "cardinality": "many-to-one",
+      "cross_filter": "single (dim_agency filters fact_budget_long)"
+    }
+  ],
   "_formats": {
     "Decimal Number": "fixed-point, exactly 6 decimal places, '.' decimal separator, no thousands separator, no scientific notation",
     "Whole Number": "signed integer, no separators",
@@ -19,6 +27,8 @@
         "record_id": "Text",
         "source_file": "Text",
         "service_agency_acronym": "Text",
+        "agency_code": "Text",
+        "agency_resolution": "Text",
         "budget_year": "Whole Number",
         "data_vintage": "Date",
         "data_lifecycle_stage": "Text",
@@ -30,12 +40,14 @@
     },
     "dim_agency.csv": {
       "grain": [
-        "agency_acronym"
+        "agency_code"
       ],
       "columns": {
-        "agency_acronym": "Text",
+        "agency_code": "Text",
         "agency_name_canonical": "Text",
-        "mission_portfolio": "Text"
+        "mission_portfolio": "Text",
+        "mission_portfolio_sort": "Whole Number",
+        "raw_acronyms": "Text"
       }
     },
     "dim_budget_cycle.csv": {

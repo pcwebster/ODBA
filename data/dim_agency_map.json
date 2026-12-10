@@ -1,17 +1,436 @@
 {
-  "_schema": "odba/dbdp-114/dim-agency-map/1",
-  "_authority": "DBDP-114 c10575 (dim_agency) + DBDP-121 governance rules",
-  "_default_bucket": "Unassigned — pending curation",
-  "_status": "AWAITING SEED — see _seed_handoff below. The mapping is empty by",
-  "_status_2": "declaration, not by oversight: every acronym therefore resolves",
-  "_status_3": "to the explicit default bucket and is printed by every run.",
-  "_seed_handoff": {
-    "expected_source": "fixtures/dbdp114/dim_agency_seed.json",
-    "expected_origin": "Peter's Power Query SWITCH map (DBDP-114 c10575: 'needs Peter's SWITCH map contents supplied to the implementer'; c10577 confirms it is a data handoff, not a design decision)",
-    "state_at_implementation": "ABSENT from the repository at base 5e2637841d6d9535d7bec2c588f190858cfb6757 — fixtures/ does not exist on any ref, and DBDP-114 c10630's claim that fixtures landed at that SHA could not be receipted",
-    "why_not_invented": "mission_portfolio is CURATED content. Populating it from implementer judgement would fabricate curation and violate the additive-never-replacement rule (Constraint 5). The declared default bucket is the design's own answer for an unmapped acronym, so the mechanism is complete and honest while the seed is outstanding.",
-    "to_apply": "drop the seed's acronym -> {agency_name_canonical, mission_portfolio} pairs into `mapping` below; no code change is required."
+  "_schema": "odba/dbdp-121/dim-agency-map/2",
+  "_authority": "DBDP-121 design c10756 as revised by c10762; Peter decisions c10773, c10778, c10796, c10797; SWITCH seed c10777; OpenAI APPROVE c10801",
+  "_governance": "Curation is ADDITIVE, never replacement: the raw service_agency_acronym and service_agency_name stay on every row. agency_code is the reporting organization that submits the exhibit line (who), never an account or appropriation (what). mission_portfolio values come only from Peter's SWITCH seed or his written word; everything else stays in the declared default portfolio and is reported. Changes are versioned with the repository and reviewed like code.",
+  "_resolution_order": [
+    "row_rules: exact (source_file, field, value), for files that hold several agencies",
+    "raw service_agency_acronym in an agency's aliases (values in non_identifying_raw never match)",
+    "file_overrides[source_file]",
+    "normalized filename token in an agency's aliases",
+    "name_aliases[service_agency_name], exact; department-level labels rejected",
+    "default_code, printed every run"
+  ],
+  "default_code": "UNASSIGNED",
+  "portfolios": [
+    {
+      "name": "Warfighting & Operational",
+      "sort": 1
+    },
+    {
+      "name": "Enterprise IT & Logistics",
+      "sort": 2
+    },
+    {
+      "name": "OSD Governance & Support",
+      "sort": 3
+    },
+    {
+      "name": "Personnel & Education",
+      "sort": 4
+    },
+    {
+      "name": "Security Cooperation",
+      "sort": 5
+    },
+    {
+      "name": "Intelligence & Security",
+      "sort": 6
+    },
+    {
+      "name": "Cross-agency summary exhibit",
+      "sort": 7
+    },
+    {
+      "name": "Unassigned — pending curation",
+      "sort": 8
+    }
+  ],
+  "default_portfolio": "Unassigned — pending curation",
+  "non_identifying_raw": [
+    "FY2026",
+    "PB"
+  ],
+  "agencies": {
+    "AIR_FORCE": {
+      "agency_name_canonical": "Air Force",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "Air Force"
+      ],
+      "basis": "Peter c10778 item 4 (choice a): service medical readiness rows keep the military department as the reporting agency, row by row"
+    },
+    "ARMY": {
+      "agency_name_canonical": "Army",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "Army"
+      ],
+      "basis": "Peter c10778 item 4 (choice a): service medical readiness rows keep the military department as the reporting agency, row by row"
+    },
+    "CAAF": {
+      "agency_name_canonical": "CAAF",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "CAAF"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "CBDP": {
+      "agency_name_canonical": "CBDP",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "CBDP"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "CHIPS": {
+      "agency_name_canonical": "CHIPS",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "CHIPS"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "CMP": {
+      "agency_name_canonical": "CMP",
+      "mission_portfolio": "Personnel & Education",
+      "aliases": [
+        "CMP"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "CTR": {
+      "agency_name_canonical": "CTR",
+      "mission_portfolio": "Security Cooperation",
+      "aliases": [
+        "CTR"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "CYBERCOM": {
+      "agency_name_canonical": "USCYBERCOM",
+      "mission_portfolio": "Warfighting & Operational",
+      "aliases": [
+        "CYBERCOM",
+        "USCYBERCOM"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; one identity for CYBERCOM and USCYBERCOM, both 'United States Cyber Command' (c10756 s4, approved c10797); label from the FY27 OP-5"
+    },
+    "DARPA": {
+      "agency_name_canonical": "DARPA",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "DARPA"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "DAU": {
+      "agency_name_canonical": "DAU",
+      "mission_portfolio": "Personnel & Education",
+      "aliases": [
+        "DAU"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DAWDA": {
+      "agency_name_canonical": "DAWDA",
+      "mission_portfolio": "Personnel & Education",
+      "aliases": [
+        "DAWDA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DCAA": {
+      "agency_name_canonical": "DCAA",
+      "mission_portfolio": "Enterprise IT & Logistics",
+      "aliases": [
+        "DCAA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DCMA": {
+      "agency_name_canonical": "DCMA",
+      "mission_portfolio": "Enterprise IT & Logistics",
+      "aliases": [
+        "DCMA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DCSA": {
+      "agency_name_canonical": "DCSA",
+      "mission_portfolio": "Intelligence & Security",
+      "aliases": [
+        "DCSA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DHA": {
+      "agency_name_canonical": "DHA",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "DHA"
+      ],
+      "basis": "Peter c10778 item 4 and OpenAI c10770: DHA is the reporting organization for MHS Vol. 1 (FY27) and DHP Vols I and II (FY26); DHP is an account, not an agency (c10762)"
+    },
+    "DHRA": {
+      "agency_name_canonical": "DHRA",
+      "mission_portfolio": "Personnel & Education",
+      "aliases": [
+        "DHRA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DISA": {
+      "agency_name_canonical": "DISA",
+      "mission_portfolio": "Enterprise IT & Logistics",
+      "aliases": [
+        "DISA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DLA": {
+      "agency_name_canonical": "DLA",
+      "mission_portfolio": "Enterprise IT & Logistics",
+      "aliases": [
+        "DLA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DLSA": {
+      "agency_name_canonical": "DLSA",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "DLSA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "DMA": {
+      "agency_name_canonical": "DMACT",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "DMA",
+        "DMACT"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter; DMA (FY26 OP-5) and DMACT (P-40) are both Defense Media Activity (c10756 s4); label from the FY27 submission"
+    },
+    "DODEA": {
+      "agency_name_canonical": "DoWDE",
+      "mission_portfolio": "Personnel & Education",
+      "aliases": [
+        "DoDDE",
+        "DoWDE",
+        "DODEA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778 (lists DoWDE); one identity for DoDDE (FY26), DoWDE (FY27) and DODEA (P-40), the same Education Activity (c10756 s4, approved c10797); label from the FY27 OP-5"
+    },
+    "DPAA": {
+      "agency_name_canonical": "DPAA",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "DPAA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "DPAP": {
+      "agency_name_canonical": "DPAP",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "DPAP"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "DSCA": {
+      "agency_name_canonical": "DSCA",
+      "mission_portfolio": "Security Cooperation",
+      "aliases": [
+        "DSCA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DTIC": {
+      "agency_name_canonical": "DTIC",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "DTIC"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "DTRA": {
+      "agency_name_canonical": "DTRA",
+      "mission_portfolio": "Intelligence & Security",
+      "aliases": [
+        "DTRA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "DTSA": {
+      "agency_name_canonical": "DTSA",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "DTSA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "DWIA": {
+      "agency_name_canonical": "DWIA",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "DWIA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "MDA": {
+      "agency_name_canonical": "MDA",
+      "mission_portfolio": "Intelligence & Security",
+      "aliases": [
+        "MDA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "NAVY": {
+      "agency_name_canonical": "Navy",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "Navy"
+      ],
+      "basis": "Peter c10778 item 4 (choice a): service medical readiness rows keep the military department as the reporting agency, row by row"
+    },
+    "NONAGENCY": {
+      "agency_name_canonical": "Cross-agency summary exhibit",
+      "mission_portfolio": "Cross-agency summary exhibit",
+      "aliases": [
+        "Cyberspace",
+        "MISO",
+        "OP-31",
+        "PB-15"
+      ],
+      "basis": "Peter c10796 item 1: summary exhibits and program books (PB-15, OP-31, Cyberspace, MISO) get their own explicit non-agency code, not Unassigned. Not an agency and not an additive portfolio (OpenAI c10801)"
+    },
+    "OHDACA": {
+      "agency_name_canonical": "OHDACA",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "OHDACA"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "OIG": {
+      "agency_name_canonical": "OIG",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "OIG"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "OLDCC": {
+      "agency_name_canonical": "OLDCC",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "OLDCC"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "OSD": {
+      "agency_name_canonical": "OSW",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "OSD",
+        "OSW",
+        "PSYOP"
+      ],
+      "basis": "Peter c10778 item 2: OSD and OSW are one code, label OSW from the FY27 submission; SWITCH seed c10777 lists OSW. PSYOP maps to OSD in OSD Governance & Support: Peter c10796 item 2, research c10798"
+    },
+    "OTE": {
+      "agency_name_canonical": "OTE",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "OTE"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter"
+    },
+    "SISC": {
+      "agency_name_canonical": "SISC",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "SISC"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    },
+    "SOCOM": {
+      "agency_name_canonical": "SOCOM",
+      "mission_portfolio": "Warfighting & Operational",
+      "aliases": [
+        "SOCOM"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778"
+    },
+    "TJS": {
+      "agency_name_canonical": "TJS",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [
+        "TJS"
+      ],
+      "basis": "Mechanical identity: filename token or raw acronym names this agency (DBDP-121 c10756 s2, approved c10797); portfolio pending Peter; 1-TJS to 5-TJS are Joint Staff sub-books (c10756 s4)"
+    },
+    "UNASSIGNED": {
+      "agency_name_canonical": "Unassigned — pending curation",
+      "mission_portfolio": "Unassigned — pending curation",
+      "aliases": [],
+      "basis": "Declared default (DBDP-114 c10575; DBDP-121 c10756 s3.2 tier 6): a row no rule identifies. Printed with its source files every run, never silent"
+    },
+    "WHS": {
+      "agency_name_canonical": "WHS",
+      "mission_portfolio": "OSD Governance & Support",
+      "aliases": [
+        "WHS"
+      ],
+      "basis": "Peter's Power BI SWITCH seed (DBDP-121 c10777), confirmed c10778; Peter c10778 item 5 maps the SWITCH sort-list acronyms explicitly"
+    }
   },
-  "_governance": "Curation is ADDITIVE, never replacement: service_agency_name on the wide fact table is never overwritten. Changes to this map are versioned with the repository and reviewed like code.",
-  "mapping": {}
+  "row_rules": [
+    {
+      "source_file": "00-DHP_Vol_III_PB26.json",
+      "field": "budget_activity_title",
+      "value": "Air Force Medical Readiness",
+      "agency_code": "AIR_FORCE",
+      "basis": "Peter c10778 item 4 (choice a): FY26 DHP Vol. III service medical readiness rows keep the military department, by budget_activity_title (c10762)"
+    },
+    {
+      "source_file": "00-DHP_Vol_III_PB26.json",
+      "field": "budget_activity_title",
+      "value": "Army Medical Readiness",
+      "agency_code": "ARMY",
+      "basis": "Peter c10778 item 4 (choice a): FY26 DHP Vol. III service medical readiness rows keep the military department, by budget_activity_title (c10762)"
+    },
+    {
+      "source_file": "00-DHP_Vol_III_PB26.json",
+      "field": "budget_activity_title",
+      "value": "Navy Medical Readiness",
+      "agency_code": "NAVY",
+      "basis": "Peter c10778 item 4 (choice a): FY26 DHP Vol. III service medical readiness rows keep the military department, by budget_activity_title (c10762)"
+    }
+  ],
+  "file_overrides": {
+    "00-DHP_Vols_I_and_II_PB26.json": {
+      "agency_code": "DHA",
+      "basis": "DHP Vols I and II are the Defense Health Agency's books; DHP is an account (c10762, Peter c10778 item 4)"
+    },
+    "Cyberspace_Operations_OP-5.json": {
+      "agency_code": "NONAGENCY",
+      "basis": "Peter c10796 item 1"
+    },
+    "MISO_OP-5.json": {
+      "agency_code": "NONAGENCY",
+      "basis": "Peter c10796 item 1"
+    },
+    "PB_2026_PDW_VOL_1.xml": {
+      "agency_code": "DTRA",
+      "basis": "Filename names no agency; rows' ServiceAgencyName is DTRA (c10756 s4, approved c10797)"
+    },
+    "PB_2026_RDTE_VOL_5.xml": {
+      "agency_code": "CYBERCOM",
+      "basis": "Filename names no agency; rows' ServiceAgencyName is United States Cyber Command (c10756 s4, approved c10797)"
+    }
+  },
+  "name_aliases": {}
 }
