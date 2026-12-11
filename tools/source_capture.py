@@ -769,14 +769,15 @@ def propose_approval(ledger, plan_id, plan_sha, entries, report=print):
     """Draft an approval for review: one row per plan path with exactly one captured digest.
 
     Paths with no capture or with more than one digest are left out and named,
-    so a person decides. Once the ledger holds an operator download, the draft
-    is v2: every row also names its method and pins its one acquisition, and a
-    path whose digest was acquired more than once is left out with the
-    candidate dates, so a person picks which acquisition's date stands.
-    A ledger of tool captures only still drafts a v1 approval.
+    so a person decides. Every draft is v2 (DBDP-155 rev2 Change 2, confirmed
+    by Dot in c11032): each row also names its method and pins its one
+    acquisition, for tool and operator rows alike, and a path whose digest was
+    acquired more than once is left out with the candidate dates, so a person
+    picks which acquisition's date stands. v1 approvals issued earlier stay
+    readable and usable for tool captures.
     Returns (draft, left_out_count).
     """
-    pinned = any(o.get("method", TOOL) == OPERATOR for o in ledger["observations"])
+    pinned = True
     rows, left_out = [], 0
     for entry in entries:
         found = [o for o in ledger["observations"] if o["path"] == entry["path"]]
@@ -798,7 +799,7 @@ def propose_approval(ledger, plan_id, plan_sha, entries, report=print):
                     f"seq {o['seq']} {o.get('method', TOOL)} on {acquired_on(o)} "
                     f"acquisition_sha256 {acquisition_record(o)[1]}" for o in found)
             report(f"LEFT OUT {entry['path']}: {why}")
-    draft = {"schema_version": 2 if pinned else 1, "plan_id": plan_id, "plan_entries_sha256": plan_sha,
+    draft = {"schema_version": 2, "plan_id": plan_id, "plan_entries_sha256": plan_sha,
              "basis": "DRAFT for review: replace this line with who approved these exact bytes and when.",
              "approved": rows}
     return draft, left_out

@@ -447,11 +447,12 @@ class ManualFixture(unittest.TestCase):
                                 now=lambda: "2026-12-09T03:44:00Z", report=lambda line: None)
         self.assertEqual(failed, 1)
         cap.write_ledger(self.ledger, ledger)
-        # Tool captures only so far: the draft stays v1 (DBDP-149 behavior).
+        # Tool captures only so far: the draft is still v2 and pins the tool row (c11032).
         code, _, _ = self.propose("tool-draft.json")
         self.assertEqual(code, cap.EXIT_REVIEW)
         tool_draft = json.loads((self.root / "tool-draft.json").read_text(encoding="utf-8"))
-        self.assertEqual(tool_draft["schema_version"], 1)
+        self.assertEqual(tool_draft["schema_version"], 2)
+        self.assertEqual([(r["path"], r["method"]) for r in tool_draft["approved"]], [(ONE_PATH, "tool-http")])
         tool_obs = self.obs_for(ONE_PATH)[0]
         self.assertEqual((tool_obs["method"], tool_obs["acquisition"]["retrieved_on_et"],
                           tool_obs["acquisition"]["http_status"]), ("tool-http", "2026-12-08", 200))
@@ -472,6 +473,64 @@ class ManualFixture(unittest.TestCase):
         receipt = json.loads((self.root / "mixed.json").read_text(encoding="utf-8"))
         self.assertEqual(receipt["paths"], {ONE_PATH: ONE_SHA, TWO_PATH: TWO_SHA})
         self.assertEqual(set(receipt), {"schema_version", "approval_sha256", "paths", "objects"})
+
+    def tool_capture(self, stamp, body=ONE):
+        """Run the tool's own capture for One only, with a fake publisher and clock."""
+        def fetch(url, sink):
+            sink(body)
+            return 200, url, {"Content-Length": str(len(body))}
+
+        ledger = cap.load_ledger(self.ledger, "fixture-manual", self.plan_sha())
+        cap.capture(self.plan_doc["entries"][:1], self.stage, ledger, fetch=fetch,
+                    now=lambda: stamp, report=lambda line: None)
+        cap.write_ledger(self.ledger, ledger)
+
+    def test_tool_only_ledger_drafts_pinned_v2_and_same_bytes_on_two_dates_need_a_pick(self):
+        # One tool observation gives one pinned v2 row.
+        self.tool_capture("2026-12-09T15:00:00Z")
+        code, out, _ = self.propose("one.json")
+        self.assertEqual(code, cap.EXIT_REVIEW, out)  # Two was never captured
+        [obs] = self.obs_for(ONE_PATH)
+        draft = json.loads((self.root / "one.json").read_text(encoding="utf-8"))
+        self.assertEqual(draft["schema_version"], 2)
+        self.assertEqual(draft["approved"], [{"path": ONE_PATH, "sha256": ONE_SHA, "size_bytes": len(ONE),
+                                              "method": "tool-http",
+                                              "acquisition_sha256": obs["acquisition_sha256"]}])
+        # The same bytes again on a later Eastern date: the row is left out until one is picked.
+        self.tool_capture("2026-12-11T15:00:00Z")
+        first, second = self.obs_for(ONE_PATH)
+        self.assertEqual((first["result"], second["result"]), ("new", "repeat"))
+        self.assertEqual((first["acquisition"]["retrieved_on_et"], second["acquisition"]["retrieved_on_et"]),
+                         ("2026-12-09", "2026-12-11"))
+        code, out, _ = self.propose("two.json")
+        self.assertEqual(code, cap.EXIT_REVIEW)
+        self.assertIn(f"LEFT OUT {ONE_PATH}: choose acquisition; same digest acquired "
+                      f"seq {first['seq']} tool-http on 2026-12-09", out)
+        self.assertIn(f"seq {second['seq']} tool-http on 2026-12-11", out)
+        self.assertEqual(json.loads((self.root / "two.json").read_text(encoding="utf-8"))["approved"], [])
+        # Peter picks the first capture; the pin stays bound through upload, verify and the receipt.
+        draft["basis"] = "fixture: Peter picked the 2026-12-09 capture"
+        self.approve_doc(draft)
+        self.assertEqual(self.upload()[0], 0)
+        self.assertEqual(self.verify("picked")[0], 0)
+        receipt = json.loads((self.root / "picked.json").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["approval_sha256"], cap.sha256_file(self.approval))
+        self.assertEqual(receipt["paths"], {ONE_PATH: ONE_SHA})
+        rows = cap.read_approval(self.approval, "fixture-manual", self.plan_sha(), self.plan_doc["entries"])[1]
+        self.assertEqual(rows[ONE_PATH]["acquisition_sha256"], first["acquisition_sha256"])
+        # A third capture never moves the picked date, and the approval still verifies the same way.
+        self.tool_capture("2026-12-12T15:00:00Z")
+        self.assertEqual([o["acquisition_sha256"] for o in self.obs_for(ONE_PATH)][0], first["acquisition_sha256"])
+        self.assertEqual(self.verify("picked-again")[0], 0)
+        again = json.loads((self.root / "picked-again.json").read_text(encoding="utf-8"))
+        self.assertEqual((again["approval_sha256"], again["paths"]), (receipt["approval_sha256"], receipt["paths"]))
+        # Picking the second capture's pin instead is a different approval, bound to that date.
+        other = copy.deepcopy(draft)
+        other["approved"][0]["acquisition_sha256"] = second["acquisition_sha256"]
+        self.approve_doc(other, "other-approval.json")
+        code, out, err = self.verify("other")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotEqual(cap.sha256_file(self.approval), receipt["approval_sha256"])
 
     def test_v1_ledger_tool_observations_still_approve_with_v1_and_can_be_pinned(self):
         """A DBDP-149 v1 ledger with tool observations is read unchanged."""

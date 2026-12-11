@@ -29,7 +29,8 @@ and exits non-zero.
 2. `propose-approval` drafts an approval file from the ledger: one row of
    `path`, `sha256` and `size_bytes` for each plan path that has exactly one
    captured digest. A path never captured, or captured with more than one
-   digest, is printed as `LEFT OUT` and the step exits 2. The draft's
+   digest, is printed as `LEFT OUT` and the step exits 2. (Since DBDP-155 each
+   row also pins one acquisition; see the last section.) The draft's
    `basis` starts with `DRAFT`, and the tool refuses any approval that still
    does, so a draft approves nothing.
 3. `upload` checks, before it opens any AWS role, that the approval's
@@ -162,10 +163,11 @@ approved. Exit 0 means recorded (or a repeat of the same bytes), exit 2 means
 a changed digest or a held file for Peter to look at, exit 1 means refused and
 nothing was recorded.
 
-The ledger becomes schema 2; the existing failures stay as they are. Once the
-ledger has any operator download, `propose-approval` drafts a schema 2
-approval whose rows also carry `method` and `acquisition_sha256`, which pins
-the exact acquisition (who, which day, how). Same bytes downloaded on two
-days are left out until Peter picks one. Steps B and C are otherwise
-unchanged. The record says what Peter attested; it cannot show the HTTP
+The ledger becomes schema 2; the existing failures stay as they are.
+`propose-approval` now always drafts a schema 2 approval, for tool captures
+and operator downloads alike: each row also carries `method` and
+`acquisition_sha256`, which pins the exact acquisition (who or what, which
+day, how). The same bytes acquired more than once (for example on two days)
+are left out until Peter picks one. Approvals already issued as schema 1 stay
+usable for tool captures only. Steps B and C are otherwise unchanged. The record says what Peter attested; it cannot show the HTTP
 status, the headers or that the bytes came from that URL.
