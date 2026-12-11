@@ -29,7 +29,8 @@ and exits non-zero.
 2. `propose-approval` drafts an approval file from the ledger: one row of
    `path`, `sha256` and `size_bytes` for each plan path that has exactly one
    captured digest. A path never captured, or captured with more than one
-   digest, is printed as `LEFT OUT` and the step exits 2. The draft's
+   digest, is printed as `LEFT OUT` and the step exits 2. (Since DBDP-155 each
+   row also pins one acquisition; see the last section.) The draft's
    `basis` starts with `DRAFT`, and the tool refuses any approval that still
    does, so a draft approves nothing.
 3. `upload` checks, before it opens any AWS role, that the approval's
@@ -131,3 +132,42 @@ private OneDrive `ODBA-Source-Archive` folder. Post only the digests and
 the pass counts on Jira; version IDs stay private. For a later replay, add
 `--receipt-in <trusted copy> --receipt-sha <recorded digest>` with a new
 `--dest` and `--receipt-out`.
+
+## DBDP-155: a file Peter downloads himself in Edge
+
+**No live download without Peter's yes for that run.** Use this only for a
+plan path whose tool download already failed (for example the five FY2026
+links that returned HTTP 403). `capture-manual` refuses any other path.
+
+1. In Edge, open the plan's `url` for that path, right-click the link and
+   choose **Save link as**. Save it into
+   `%LOCALAPPDATA%\ODBA-Capture\manual-inbox`, which is outside OneDrive and
+   outside the repo. Keep the file name the site gives; Edge's ` (1)` style
+   suffix is fine. Do not open or edit the file.
+2. On the same day, record it:
+
+```powershell
+$inbox = Join-Path $work 'manual-inbox'
+$path = 'FY2026/<folder>/<file name from the plan>'
+python $tool --plan $plan --inventory $inv --pin $pin --ledger $ledger capture-manual --stage $stage --path $path --file (Join-Path $inbox '<saved file name>') --acquired-by 'Peter Webster' --downloaded-on 'YYYY-MM-DD' --browser 'Microsoft Edge' 2>&1 |
+  Tee-Object -FilePath (Join-Path $work 'capture-manual.log') -Append
+```
+
+`--downloaded-on` is the Eastern calendar date of the download. The tool
+refuses a date after today's Eastern date, records `operator-attested-same-day`
+or `operator-attested-later`, and copies the bytes into the stage; the saved
+file is left as it is. It reads Windows' mark-of-the-web on the saved file and
+keeps only `matches`, `differs` or `absent`, never the URLs in it. `differs`
+(the file came from another address) is held with exit 2 and cannot be
+approved. Exit 0 means recorded (or a repeat of the same bytes), exit 2 means
+a changed digest or a held file for Peter to look at, exit 1 means refused and
+nothing was recorded.
+
+The ledger becomes schema 2; the existing failures stay as they are.
+`propose-approval` now always drafts a schema 2 approval, for tool captures
+and operator downloads alike: each row also carries `method` and
+`acquisition_sha256`, which pins the exact acquisition (who or what, which
+day, how). The same bytes acquired more than once (for example on two days)
+are left out until Peter picks one. Approvals already issued as schema 1 stay
+usable for tool captures only. Steps B and C are otherwise unchanged. The record says what Peter attested; it cannot show the HTTP
+status, the headers or that the bytes came from that URL.
