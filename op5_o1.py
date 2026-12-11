@@ -389,13 +389,56 @@ def write_companion(path, companion):
             writer.writerow(row)
 
 
+def statuses_from_rows(rows, source="companion"):
+    """{record_id: o1_match_status}, refusing anything but one valid status
+    per record: a blank or repeated record_id, or a status outside STATUSES,
+    is a hard stop (Dot c11026: duplicates must not collapse silently)."""
+    statuses = {}
+    for n, row in enumerate(rows, start=2):
+        rid, status = row.get("record_id") or "", row.get("o1_match_status") or ""
+        if not rid:
+            raise CrosswalkError(f"{source} row {n}: blank record_id")
+        if rid in statuses:
+            raise CrosswalkError(f"{source}: duplicate record_id {rid!r}")
+        if status not in STATUSES:
+            raise CrosswalkError(f"{source}: record {rid!r} has status "
+                                 f"{status!r}, not one of {', '.join(STATUSES)}")
+        statuses[rid] = status
+    return statuses
+
+
 def read_statuses(path):
-    """{record_id: o1_match_status} from a published companion table."""
+    """{record_id: o1_match_status} from a published companion table.
+
+    A missing file, an empty or header-only file, a wrong header, or any row
+    that statuses_from_rows refuses is a CrosswalkError, never an empty map.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise CrosswalkError(f"{path.name} is missing")
     with open(path, encoding="utf-8", newline="") as fh:
         reader = csv.DictReader(fh)
         if tuple(reader.fieldnames or ()) != FIELDS:
-            raise CrosswalkError(f"Unexpected schema in {Path(path).name}")
-        return {r["record_id"]: r["o1_match_status"] for r in reader}
+            raise CrosswalkError(f"Unexpected schema in {path.name}")
+        statuses = statuses_from_rows(reader, path.name)
+    if not statuses:
+        raise CrosswalkError(f"{path.name} has a header but no rows")
+    return statuses
+
+
+def require_statuses(df, statuses):
+    """Hard stop unless statuses covers exactly the OP-5 records of df."""
+    op5 = set(df.loc[df["exhibit_type"] == EXHIBIT, "record_id"])
+    missing, extra = sorted(op5 - set(statuses)), sorted(set(statuses) - op5)
+    if missing:
+        raise CrosswalkError(f"{len(missing):,} OP-5 record(s) have no "
+                             f"o1_match_status; first {missing[0]!r}")
+    if extra:
+        raise CrosswalkError(f"{len(extra):,} status row(s) name no OP-5 "
+                             f"record; first {extra[0]!r}")
+    bad = sorted(rid for rid, s in statuses.items() if s not in STATUSES)
+    if bad:
+        raise CrosswalkError(f"record {bad[0]!r} has status {statuses[bad[0]]!r}")
 
 
 def restore(df, path):

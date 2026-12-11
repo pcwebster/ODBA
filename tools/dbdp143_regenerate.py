@@ -45,7 +45,7 @@ def main(output_dir=None):
     etl.build_consumption_set(
         filled, etl.load_source_manifest(), etl.load_cost_coverage(),
         out_dir=out_dir / etl.CONSUMPTION_DIR.name,
-        op5_status={r["record_id"]: r["o1_match_status"] for r in companion})
+        op5_status=op5_o1.statuses_from_rows(companion))
     for (by, status), n in summary["counts"].items():
         print(f"{by} {status}: {n}")
     print(f"groups verified: {summary['groups_matched']} of {summary['groups']}")

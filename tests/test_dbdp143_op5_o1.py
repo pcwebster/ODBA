@@ -340,5 +340,114 @@ class PublishedSurfaceTests(unittest.TestCase):
                                  {n: sha(OUTPUT / n) for n in names})
 
 
+
+@unittest.skipUnless(HAVE_PARQUET, "pandas/pyarrow not installed (requirements.txt)")
+class StatusGuardTests(unittest.TestCase):
+    """Dot c11026: before publishing, one valid status per OP-5 record_id.
+    Missing, empty, header-only, duplicate, invalid, partial or extra status
+    input stops the consumption build and leaves the published set as is."""
+
+    @classmethod
+    def setUpClass(cls):
+        import etl_budget
+        cls.etl = etl_budget
+        cls.df = pd.read_parquet(PARQUET)
+        cls.manifest = etl_budget.load_source_manifest()
+        cls.coverage = etl_budget.load_cost_coverage()
+        cls.good = COMPANION.read_text(encoding="utf-8")
+
+    def digests(self, folder):
+        return {p.name: sha(p) for p in sorted(Path(folder).iterdir())}
+
+    def build(self, companion_text=None, **kwargs):
+        """Build into a copy of the published set with the companion in a
+        temp output folder (None = no companion file). Returns (exit, log,
+        whether the copy is unchanged)."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            out = tmp / "consumption"
+            shutil.copytree(CONSUME, out)
+            before = self.digests(out)
+            if companion_text is not None:
+                (tmp / op5_o1.FILENAME).write_text(companion_text, encoding="utf-8",
+                                                   newline="")
+            log = io.StringIO()
+            code = None
+            with mock.patch.object(self.etl, "OUTPUT_DIR", tmp), redirect_stdout(log):
+                try:
+                    self.etl.build_consumption_set(self.df, self.manifest,
+                                                   self.coverage, out_dir=out, **kwargs)
+                except SystemExit as exc:
+                    code = exc.code
+            return code, log.getvalue(), self.digests(out) == before
+
+    def assert_refused(self, text, needle, **kwargs):
+        code, log, unchanged = self.build(text, **kwargs)
+        self.assertEqual(code, 1, log)
+        self.assertIn("o1_match_status input refused", log)
+        self.assertIn(needle, log)
+        self.assertTrue(unchanged)
+
+    def test_published_companion_builds(self):
+        code, log, unchanged = self.build(self.good)
+        self.assertIsNone(code, log)
+        self.assertTrue(unchanged)
+
+    def test_missing_companion(self):
+        self.assert_refused(None, "is missing")
+
+    def test_empty_file(self):
+        self.assert_refused("", "Unexpected schema")
+
+    def test_header_only(self):
+        self.assert_refused(self.good.splitlines(keepends=True)[0], "no rows")
+
+    def test_duplicate_record_id(self):
+        lines = self.good.splitlines(keepends=True)
+        self.assert_refused("".join(lines + [lines[1]]), "duplicate record_id")
+
+    def test_conflicting_duplicate_does_not_collapse(self):
+        lines = self.good.splitlines(keepends=True)
+        other = lines[1].replace(",matched,", ",unspecified,", 1)
+        self.assertNotEqual(other, lines[1])
+        self.assert_refused("".join(lines + [other]), "duplicate record_id")
+
+    def test_invalid_and_blank_status(self):
+        lines = self.good.splitlines(keepends=True)
+        for bad in ("Matched", ""):
+            with self.subTest(status=bad):
+                row = lines[1].replace(",matched,", f",{bad},", 1)
+                self.assert_refused("".join([lines[0], row] + lines[2:]), "not one of")
+
+    def test_missing_and_extra_records(self):
+        lines = self.good.splitlines(keepends=True)
+        self.assert_refused("".join(lines[:-1]), "have no o1_match_status")
+        extra = "ffffffffffffffffffff" + lines[1][lines[1].index(","):]
+        self.assert_refused("".join(lines + [extra]), "name no OP-5 record")
+
+    def test_passed_statuses_are_checked_too(self):
+        statuses = op5_o1.read_statuses(COMPANION)
+        statuses.pop(next(iter(statuses)))
+        self.assert_refused(self.good, "have no o1_match_status", op5_status=statuses)
+        with self.assertRaisesRegex(op5_o1.CrosswalkError, "duplicate"):
+            op5_o1.statuses_from_rows([{"record_id": "a", "o1_match_status": "matched"},
+                                       {"record_id": "a", "o1_match_status": "matched"}])
+
+    def test_legacy_path_is_explicit_and_has_no_sentinel(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "consumption"
+            with mock.patch.object(self.etl, "OUTPUT_DIR", Path(tmp)), \
+                    redirect_stdout(io.StringIO()):
+                self.etl.build_consumption_set(self.df, self.manifest, self.coverage,
+                                               out_dir=out, legacy_pre_dbdp143=True)
+            text = (out / "dim_program_hierarchy.csv").read_text(encoding="utf-8")
+            self.assertNotIn(op5_o1.UNSPECIFIED_LABEL, text)
+        code, log, _ = self.build(self.good, legacy_pre_dbdp143=True,
+                                  op5_status=op5_o1.read_statuses(COMPANION))
+        self.assertEqual(code, 1, log)
+
+
 if __name__ == "__main__":
     unittest.main()

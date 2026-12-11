@@ -1205,25 +1205,34 @@ def _j3_conservation_problems(df, coverage, fact_rows, limit=5):
 
 
 def build_consumption_set(df, manifest, coverage, out_dir=None,
-                          agency_map_path=None, op5_status=None):
+                          agency_map_path=None, op5_status=None,
+                          legacy_pre_dbdp143=False):
     """Generate the DBDP-114 star-schema export. Returns a summary dict.
 
     Called ONLY after the assertion block has passed. Writes atomically.
     op5_status maps an OP-5 record_id to its DBDP-143 o1_match_status; an
     'unspecified' record reads level1_name/level2_name 'Unspecified' here
     (display only, Peter c10949 decision B). The wide fact stays blank. When
-    not given, it is read from the companion published beside the parquet
-    (absent only in a pre-DBDP-143 snapshot).
+    not given, it is read from the companion published beside the parquet.
+    Either way it must hold one valid status for every OP-5 record and no
+    other record, or the build stops before anything is written (Dot c11026).
+    legacy_pre_dbdp143=True is the only way to build without statuses: an
+    explicit replay of a snapshot made before DBDP-143, with no sentinel.
     """
-    if op5_status is None:
-        companion = OUTPUT_DIR / op5_o1.FILENAME
-        op5_status = op5_o1.read_statuses(companion) if companion.exists() else {}
-    if op5_status:
-        missing = sorted(set(df.loc[df["exhibit_type"] == op5_o1.EXHIBIT,
-                                    "record_id"]) - set(op5_status))
-        if missing:
-            print(f"  [FATAL] consumption layer: {len(missing):,} OP-5 record(s) "
-                  f"have no DBDP-143 o1_match_status; first {missing[0]!r}")
+    if legacy_pre_dbdp143:
+        if op5_status is not None:
+            print("  [FATAL] consumption layer: legacy_pre_dbdp143 takes no "
+                  "op5_status")
+            sys.exit(1)
+        op5_status = {}
+    else:
+        try:
+            if op5_status is None:
+                op5_status = op5_o1.read_statuses(OUTPUT_DIR / op5_o1.FILENAME)
+            op5_o1.require_statuses(df, op5_status)
+        except op5_o1.CrosswalkError as exc:
+            print(f"  [FATAL] consumption layer: DBDP-143 o1_match_status "
+                  f"input refused: {exc}")
             sys.exit(1)
     out_dir = Path(out_dir) if out_dir else CONSUMPTION_DIR
     agency_map = load_dim_agency_map(agency_map_path)
@@ -3505,7 +3514,7 @@ def main():
     print("-- DBDP-114 consumption layer -------------------------------------")
     summary = build_consumption_set(
         df, manifest_chk, coverage,
-        op5_status={r["record_id"]: r["o1_match_status"] for r in op5_companion})
+        op5_status=op5_o1.statuses_from_rows(op5_companion))
     op5_o1.write_companion(OUTPUT_DIR / op5_o1.FILENAME, op5_companion)
     print(f"  {op5_o1.FILENAME:<24} : {len(op5_companion):,} rows")
     op32_path = OUTPUT_DIR / OP32_FILENAME
