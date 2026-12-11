@@ -110,6 +110,17 @@ The generated files are written to `output/`:
   across records and are not program elements or procurement line-item numbers.
   The wide table retains all 113 records, including four outside the absolute-year
   exports. `line_item_number` remains procurement-only.
+- **`op5_o1_activity.csv`** (DBDP-143): one row per OP-5 `record_id`. It records
+  how the record's budget activity and SAG were filled from the same-submission
+  O-1 through the reviewed crosswalk `data/o1/op5_o1_crosswalk.csv` (four-part key:
+  submission year, account, activity, line; a SAG code alone is never used). Status
+  is `matched`, `unspecified` (no rule, or the OP-5 and O-1 amounts did not tie on
+  the fixed funding lanes) or `not_applicable` (metadata exhibits with no amounts).
+  `source_output_label` keeps the OP-5 file's own label byte for byte; the wide
+  table's four structure columns hold the O-1 values and stay blank when not
+  matched. No O-1 amount is copied. In the consumption layer only,
+  `dim_program_hierarchy` shows `Unspecified` for unspecified OP-5 records: the
+  O-1 line could not be verified. It is never an inferred label.
 - **`ODBA_FY2027_Budget_Report.xlsx`** — a multi-tab Excel workbook with cross-appropriation analytical views generated from the Parquet dataset.
 
 ## Canonical Dataset Summary (FY2027 PB — Budget Request stage)

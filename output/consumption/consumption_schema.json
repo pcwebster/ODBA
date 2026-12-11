@@ -2,6 +2,14 @@
   "_schema": "odba/dbdp-114/consumption-contract/2",
   "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628; DBDP-121 c10756 as revised by c10762 (agency_code re-key)",
   "_grouping_rule": "A scalar total of amount_musd is defined only within exactly one budget_year (the submission) AND exactly one amount_basis: filter on both before summing. A filter on only one of the two is not enough. One absolute fiscal year can carry several submissions' views of itself, with different bases (e.g. FY2026 is the FY26 request and the FY27 current-year estimate) or with the same basis (e.g. FY2028 fydp_projection is in both the BY2026 and BY2027 submissions). A labeled comparison may show each budget_year side by side, but no subtotal or grand total may add values across budget_year or across amount_basis. This holds within one agency_code too (DBDP-121 S3): agency_code groups an agency across submissions, so summing one agency_code over budget_year is undefined (e.g. agency_code OSD for funding_fy 2028 fydp_projection is 0 in BY2026 and 29413.209 in BY2027; those are two submissions' views, not one total).",
+  "_sentinels": {
+    "dim_program_hierarchy.csv[level1_name,level2_name]": {
+      "value": "Unspecified",
+      "applies_to": "OP-5 records whose DBDP-143 o1_match_status is unspecified (output/op5_o1_activity.csv)",
+      "meaning": "the O-1 line could not be verified; never an inferred label",
+      "authority": "DBDP-143 c10924 s4 as revised by c10942; Peter c10949 decision B (display only)"
+    }
+  },
   "_relationships": [
     {
       "from": "fact_budget_long.csv[agency_code]",

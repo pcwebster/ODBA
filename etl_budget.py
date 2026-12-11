@@ -35,6 +35,7 @@ from pathlib import Path
 import pandas as pd
 
 from op32_codes import FIELDS as OP32_FIELDS, FILENAME as OP32_FILENAME, SOURCE as OP32_SOURCE
+import op5_o1  # DBDP-143: OP-5 budget activity and SAG from the O-1
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 SCRIPT_DIR   = Path(__file__).parent.resolve()
@@ -1204,11 +1205,35 @@ def _j3_conservation_problems(df, coverage, fact_rows, limit=5):
 
 
 def build_consumption_set(df, manifest, coverage, out_dir=None,
-                          agency_map_path=None):
+                          agency_map_path=None, op5_status=None,
+                          legacy_pre_dbdp143=False):
     """Generate the DBDP-114 star-schema export. Returns a summary dict.
 
     Called ONLY after the assertion block has passed. Writes atomically.
+    op5_status maps an OP-5 record_id to its DBDP-143 o1_match_status; an
+    'unspecified' record reads level1_name/level2_name 'Unspecified' here
+    (display only, Peter c10949 decision B). The wide fact stays blank. When
+    not given, it is read from the companion published beside the parquet.
+    Either way it must hold one valid status for every OP-5 record and no
+    other record, or the build stops before anything is written (Dot c11026).
+    legacy_pre_dbdp143=True is the only way to build without statuses: an
+    explicit replay of a snapshot made before DBDP-143, with no sentinel.
     """
+    if legacy_pre_dbdp143:
+        if op5_status is not None:
+            print("  [FATAL] consumption layer: legacy_pre_dbdp143 takes no "
+                  "op5_status")
+            sys.exit(1)
+        op5_status = {}
+    else:
+        try:
+            if op5_status is None:
+                op5_status = op5_o1.read_statuses(OUTPUT_DIR / op5_o1.FILENAME)
+            op5_o1.require_statuses(df, op5_status)
+        except op5_o1.CrosswalkError as exc:
+            print(f"  [FATAL] consumption layer: DBDP-143 o1_match_status "
+                  f"input refused: {exc}")
+            sys.exit(1)
     out_dir = Path(out_dir) if out_dir else CONSUMPTION_DIR
     agency_map = load_dim_agency_map(agency_map_path)
     resolve_agency = make_agency_resolver(agency_map)
@@ -1341,17 +1366,37 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
             l3code, l3name = w.line_item_number, w.line_item_title
         elif l3 == "project":
             l3code, l3name = "", ""          # sparse until B3 — honest nulls
+        l1name = w.budget_activity_title or ""
+        if w.exhibit_type == op5_o1.EXHIBIT \
+                and op5_status.get(rid) == op5_o1.UNSPECIFIED:
+            # DBDP-143 c10924 s4: the O-1 line could not be verified. The
+            # sentinel replaces only the empty names; codes stay blank.
+            l1name, l2name = op5_o1.UNSPECIFIED_LABEL, op5_o1.UNSPECIFIED_LABEL
         dim_hier.append({
             "record_id":   rid,
             "exhibit_type": w.exhibit_type,
             "hierarchy_type": htype,
             "level1_code": w.budget_activity_number or "",
-            "level1_name": w.budget_activity_title or "",
+            "level1_name": l1name,
             "level2_code": l2code or "",
             "level2_name": l2name or "",
             "level3_code": l3code or "",
             "level3_name": l3name or "",
         })
+
+    # DBDP-143 c10924 s6.6: the sentinel appears only where the status is
+    # unspecified, and an unspecified OP-5 record carries no code.
+    sentinel_bad = [h["record_id"] for h in dim_hier
+                    if (op5_o1.UNSPECIFIED_LABEL in (h["level1_name"], h["level2_name"]))
+                    != (h["exhibit_type"] == op5_o1.EXHIBIT
+                        and op5_status.get(h["record_id"]) == op5_o1.UNSPECIFIED)
+                    or (op5_status.get(h["record_id"]) == op5_o1.UNSPECIFIED
+                        and (h["level1_code"] or h["level2_code"]))]
+    if sentinel_bad:
+        print(f"  [FATAL] consumption layer: {len(sentinel_bad):,} hierarchy "
+              f"row(s) misuse {op5_o1.UNSPECIFIED_LABEL!r} (DBDP-143 c10924 "
+              f"s6.6); first {sentinel_bad[0]!r}")
+        sys.exit(1)
 
     # ── the type contract (V5 / Amendment 114-C two-way closure) ────────────
     schema = {
@@ -1359,6 +1404,16 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
         "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628; "
                       "DBDP-121 c10756 as revised by c10762 (agency_code re-key)",
         "_grouping_rule": GROUPING_RULE_GUIDANCE,
+        "_sentinels": {
+            "dim_program_hierarchy.csv[level1_name,level2_name]": {
+                "value": op5_o1.UNSPECIFIED_LABEL,
+                "applies_to": "OP-5 records whose DBDP-143 o1_match_status "
+                              "is unspecified (output/op5_o1_activity.csv)",
+                "meaning": op5_o1.UNSPECIFIED_MEANING,
+                "authority": "DBDP-143 c10924 s4 as revised by c10942; "
+                             "Peter c10949 decision B (display only)",
+            },
+        },
         "_relationships": [{
             "from": "fact_budget_long.csv[agency_code]",
             "to": "dim_agency.csv[agency_code]",
@@ -3193,6 +3248,16 @@ def main():
                 if c not in float_cols and c not in NULLABLE_UNTIL_CLASSIFIED]
     df[str_cols] = df[str_cols].fillna("")
 
+    # ── DBDP-143: OP-5 budget activity and SAG from the O-1 ──────────────────
+    # Hard stop on an ambiguous, orphan or cross-vintage rule, or on a value
+    # the fill would drop (c10924 s6.1-6.3). Amounts are a check, never copied.
+    df_pre_op5_o1 = df
+    try:
+        df, op5_companion, op5_summary = op5_o1.enrich(df)
+    except op5_o1.CrosswalkError as exc:
+        print(f"  [FATAL] DBDP-143 O-1 crosswalk: {exc}")
+        sys.exit(1)
+
     # ── Summary ───────────────────────────────────────────────────────────────
     print(f"  Total records  : {len(df):,}")
     print()
@@ -3398,6 +3463,28 @@ def main():
         print(f"  [FAIL] source_file         : {null_sf:,} null/empty records")
         fails.append("source_file")
 
+    # (c3) DBDP-143 OP-5 from the O-1 (c10924 s6 as revised by c10942):
+    #      one status per OP-5 record, matched values equal the O-1 text,
+    #      others blank, raw label preserved, nothing else changed.
+    op5_fails = op5_o1.check(df_pre_op5_o1, df, op5_companion)
+    if not op5_fails:
+        counts = ", ".join(f"{by} {st}={n:,}"
+                           for (by, st), n in op5_summary["counts"].items())
+        print(f"  [PASS] DBDP-143 OP-5/O-1   : {counts}; "
+              f"{op5_summary['groups_matched']} of {op5_summary['groups']} "
+              f"group(s) verified")
+        # Informational (c10924 s6.8; c10942 s3), never silent.
+        for (by, acct, line), files in op5_summary["shared_o1_lines"].items():
+            print(f"         [INFO] {by} O-1 {acct} line {line} reached by "
+                  f"{len(files)} files: {', '.join(files)}")
+        for key, printed, sidecar in op5_summary["title_differences"]:
+            print(f"         [INFO] {key} printed title {printed!r} differs "
+                  f"from sidecar {sidecar!r}")
+    else:
+        for f_ in op5_fails:
+            print(f"  [FAIL] DBDP-143 OP-5/O-1   : {f_}")
+        fails.append("DBDP-143_op5_o1")
+
     # (d) DBDP-132 0146D Private Sector Care (c10763; c10774) — only when
     #     the pinned Vol 1 source was parsed. Callable shared with the tests.
     if (MHS_PSCP_SOURCE in set(df["source_file"])
@@ -3425,7 +3512,11 @@ def main():
     # three surfaces — parquet, workbook, and this export set.
     print()
     print("-- DBDP-114 consumption layer -------------------------------------")
-    summary = build_consumption_set(df, manifest_chk, coverage)
+    summary = build_consumption_set(
+        df, manifest_chk, coverage,
+        op5_status=op5_o1.statuses_from_rows(op5_companion))
+    op5_o1.write_companion(OUTPUT_DIR / op5_o1.FILENAME, op5_companion)
+    print(f"  {op5_o1.FILENAME:<24} : {len(op5_companion):,} rows")
     op32_path = OUTPUT_DIR / OP32_FILENAME
     with op32_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream, lineterminator="\n")
