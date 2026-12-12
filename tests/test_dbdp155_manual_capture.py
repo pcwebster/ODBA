@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
 sys.path.insert(0, str(REPO / "tests"))
 import source_capture as cap
+NATIVE_READ_MARK_OF_WEB = cap.read_mark_of_web  # before any test patches it
 from test_dbdp149_source_capture import FakeBucket, INVENTORY, PIN
 
 ONE_PATH, TWO_PATH = "FY2026/a/One_OP-5.json", "FY2026/b/Two.xml"
@@ -34,7 +35,9 @@ def zone_identifier(host_url):
     return f"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://comptroller.example/\r\nHostUrl={host_url}\r\n"
 
 
-class ManualFixture(unittest.TestCase):
+class ManualHelpers(unittest.TestCase):
+    """Shared fixture and helpers; holds no tests itself."""
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -142,6 +145,8 @@ class ManualFixture(unittest.TestCase):
     def obs_for(self, path):
         return [o for o in self.read_ledger()["observations"] if o["path"] == path]
 
+
+class ManualFixture(ManualHelpers):
     # --- 1, 14: a new operator download, and the v1 ledger upgrade --------
 
     def test_manual_capture_records_operator_download_and_upgrades_v1_ledger(self):
@@ -252,10 +257,14 @@ class ManualFixture(unittest.TestCase):
         ledger_bytes = self.ledger.read_bytes()
         self.stage.mkdir()
         good = self.save("One_OP-5.json", ONE)
-        (self.inbox / "stage-link").symlink_to(self.stage, target_is_directory=True)
         self.save("One_OP-5.json", ONE, self.stage / "x")
         repo_link = self.inbox / "repo-link"
-        repo_link.symlink_to(REPO, target_is_directory=True)
+        try:  # Windows without symlink rights cannot make these; those cases are then skipped
+            (self.inbox / "stage-link").symlink_to(self.stage, target_is_directory=True)
+            repo_link.symlink_to(REPO, target_is_directory=True)
+            links = True
+        except OSError:
+            links = False
         cases = [
             ("inside the repo", REPO / "README.md", ONE_PATH, "2026-12-10", "inside the repository checkout"),
             ("repo via ..", REPO / "tests" / ".." / "README.md", ONE_PATH, "2026-12-10", "repository checkout"),
@@ -281,6 +290,8 @@ class ManualFixture(unittest.TestCase):
             ("missing file", self.inbox / "One_OP-5 (9).json", ONE_PATH, "2026-12-10", "No such file"),
         ]
         for label, file, path, downloaded_on, message in cases:
+            if "symlink" in label and not links:
+                continue
             with self.subTest(label):
                 code, _, err = self.manual(file, path, downloaded_on)
                 self.assertEqual(code, cap.EXIT_FAILED, err)
@@ -555,6 +566,58 @@ class ManualFixture(unittest.TestCase):
         v2["approved"][0].update(method="tool-http", acquisition_sha256=pin)
         self.approve_doc(v2, "v2-approval.json")
         self.assertEqual(self.verify("v2")[0], 0)
+
+
+@unittest.skipUnless(os.name == "nt", "needs Windows: reads a real NTFS Zone.Identifier stream")
+class NativeMarkOfWeb(ManualHelpers):
+    """D5 on Windows: disposable files with a real Zone.Identifier stream, read by
+    the tool's own reader (no substitute). Writes only inside a temporary folder:
+    no download, no browser, no AWS and no user files."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(cap, "read_mark_of_web", NATIVE_READ_MARK_OF_WEB)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def saved_with_stream(self, name, data, zone_text, encoding="utf-8"):
+        path = self.save(name, data)
+        if zone_text is not None:
+            try:
+                with open(f"{path}:Zone.Identifier", "w", encoding=encoding, newline="") as stream:
+                    stream.write(zone_text)
+            except OSError as err:
+                self.skipTest(f"temporary folder is not NTFS: {err}")
+        return path
+
+    def test_native_reader_matches_holds_and_reports_absent(self):
+        self.write_v1_ledger_with_failures()
+        matching = self.saved_with_stream("One_OP-5.json", ONE, zone_identifier(ONE_URL))
+        self.assertIsNotNone(NATIVE_READ_MARK_OF_WEB(matching))
+        code, out, err = self.manual(matching)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.obs_for(ONE_PATH)[-1]["attested"]["mark_of_web"], "matches")
+
+        # Edge writes the stream as UTF-16 on some builds; the reader takes either.
+        utf16 = self.saved_with_stream("One_OP-5 (1).json", ONE, "\ufeff" + zone_identifier(ONE_URL), "utf-16-le")
+        self.assertEqual(self.manual(utf16)[0], 0)
+        self.assertEqual(self.obs_for(ONE_PATH)[-1]["attested"]["mark_of_web"], "matches")
+
+        mismatching = self.saved_with_stream(
+            "One_OP-5 (2).json", ONE, zone_identifier("https://comptroller.example/Docs/FY2026/a/Other.json"))
+        code, out, _ = self.manual(mismatching)
+        self.assertEqual(code, cap.EXIT_REVIEW)
+        self.assertIn(f"HELD mark-of-web differs {ONE_PATH}", out)
+        self.assertEqual(len(self.read_ledger()["held"]), 1)
+
+        no_stream = self.saved_with_stream("One_OP-5 (3).json", ONE, None)
+        self.assertIsNone(NATIVE_READ_MARK_OF_WEB(no_stream))
+        self.assertEqual(self.manual(no_stream)[0], 0)
+        self.assertEqual(self.obs_for(ONE_PATH)[-1]["attested"]["mark_of_web"], "absent")
+        self.assertNotIn("Other.json", self.ledger.read_text(encoding="utf-8"))
+        # The saved files are only read: each still has its bytes and its stream.
+        self.assertEqual(matching.read_bytes(), ONE)
+        self.assertIsNotNone(NATIVE_READ_MARK_OF_WEB(matching))
 
 
 if __name__ == "__main__":
