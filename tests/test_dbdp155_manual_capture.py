@@ -287,7 +287,8 @@ class ManualFixture(ManualHelpers):
              "no recorded tool failure"),
             ("date after ET ingest date", good, ONE_PATH, "2026-12-11", "after today's Eastern date"),
             ("date not ISO", good, ONE_PATH, "12/10/2026", "YYYY-MM-DD"),
-            ("missing file", self.inbox / "One_OP-5 (9).json", ONE_PATH, "2026-12-10", "No such file"),
+            # The OS error text differs (Linux "No such file", Windows "cannot find the file"); the name is in both.
+            ("missing file", self.inbox / "One_OP-5 (9).json", ONE_PATH, "2026-12-10", "One_OP-5 (9).json"),
         ]
         for label, file, path, downloaded_on, message in cases:
             if "symlink" in label and not links:
