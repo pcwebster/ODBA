@@ -2919,6 +2919,11 @@ SKIP_FILES = {
 YEAR_ROOTS = ["", "FY2026"]   # "" = the FY27 tree at the repo root
 
 
+def source_file_order_key(path, root):
+    """Use case-sensitive path components, matching the existing Linux order."""
+    return path.relative_to(root).parts
+
+
 def collect_files(manifest):
     """Discover source files, ROUTED BY THE MANIFEST (DBDP-103 c10469 §3).
 
@@ -2942,7 +2947,8 @@ def collect_files(manifest):
             if not folder_path.exists():
                 continue
             for f in sorted(list(folder_path.rglob("*.xml"))
-                            + list(folder_path.rglob("*.json"))):
+                            + list(folder_path.rglob("*.json")),
+                            key=lambda path: source_file_order_key(path, DATA_DIR)):
                 entry = manifest.get(f.name)
                 if entry is None:
                     unregistered.append(str(f.relative_to(DATA_DIR)))
@@ -3470,4 +3476,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Preserve the caller's encoding, but never let a progress glyph or a
+    # filename outside that encoding crash a redirected Windows run.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     main()
