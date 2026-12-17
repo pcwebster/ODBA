@@ -874,7 +874,8 @@ def write_fydp_trends(wb, fydp, vintage):
 # entry header. Both are replaced here with values derived from the data:
 # the core created/modified dates become the data vintage (midnight UTC) and
 # every zip entry gets the fixed 1980-01-01 DOS epoch. Entry order, content
-# and compression are left exactly as openpyxl wrote them.
+# and compression method are preserved, apart from the Windows worksheet
+# text-mode translation corrected below.
 #
 # Supported stack for byte-identical output: the requirements.txt pins and
 # openpyxl's standard-library XML writer (pinned at the top of this file).
@@ -883,6 +884,8 @@ def write_fydp_trends(wb, fydp, vintage):
 # without changing any cell, style or package part.
 
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
+_WINDOWS_WORKSHEET_TEXT = os.name == "nt"
+_WORKSHEET_PART = re.compile(r"xl/worksheets/sheet[0-9]+\.xml")
 _CORE_DATE = re.compile(
     r"(<dcterms:(created|modified)\b[^>]*>)[^<]*(</dcterms:\2>)")
 
@@ -905,6 +908,11 @@ def save_workbook_deterministic(wb, path, vintage):
          zipfile.ZipFile(out, "w") as dst:
         for info in src.infolist():
             data = src.read(info.filename)
+            if _WINDOWS_WORKSHEET_TEXT and _WORKSHEET_PART.fullmatch(info.filename):
+                # The pinned non-lxml writer uses a text-mode temporary file
+                # for sheets. Undo exactly one Windows LF-to-CRLF pass.
+                # An original CRLF is CRCRLF here; one replacement preserves it.
+                data = data.replace(b"\r\n", b"\n")
             if info.filename == "docProps/core.xml":
                 text, n = _CORE_DATE.subn(
                     lambda m: f"{m.group(1)}{stamp}{m.group(3)}",
