@@ -27,7 +27,7 @@ class WindowsReplayTests(unittest.TestCase):
         # point must reach its no-records guard after writing the progress lines.
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            for module in ("etl_budget.py", "op32_codes.py"):
+            for module in ("etl_budget.py", "op32_codes.py", "op5_o1.py"):
                 (repo / module).write_bytes((etl_budget.SCRIPT_DIR / module).read_bytes())
             (repo / "data").mkdir()
             (repo / "data/source_manifest.json").write_text("{}", encoding="utf-8")
