@@ -218,9 +218,14 @@ class CaptureFixture(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("approves nothing", out)
         doc = self.approve_proposal()
+        # DBDP-155: new drafts are v2 and pin each row's one acquisition, tool rows included.
+        pins = {o["path"]: o["acquisition_sha256"] for o in ledger["observations"]}
+        self.assertEqual(doc["schema_version"], 2)
         self.assertEqual(doc["approved"], [
-            {"path": ONE_PATH, "sha256": ONE_SHA, "size_bytes": len(ONE)},
-            {"path": TWO_PATH, "sha256": TWO_SHA, "size_bytes": len(TWO)}])
+            {"path": ONE_PATH, "sha256": ONE_SHA, "size_bytes": len(ONE),
+             "method": "tool-http", "acquisition_sha256": pins[ONE_PATH]},
+            {"path": TWO_PATH, "sha256": TWO_SHA, "size_bytes": len(TWO),
+             "method": "tool-http", "acquisition_sha256": pins[TWO_PATH]}])
         self.assertEqual(self.upload()[0], 0)
         self.assertEqual(len(self.bucket.versions), 2)
         code, out, _ = self.verify("first")
@@ -272,12 +277,14 @@ class CaptureFixture(unittest.TestCase):
         self.assertEqual(self.verify("original")[0], 0)
         self.assertEqual(set(self.read_receipt("original")["objects"]), {ONE_SHA, TWO_SHA})
 
-        # Drafting an approval now leaves the ambiguous path for a person to choose.
+        # Drafting an approval now leaves the ambiguous paths for a person to choose:
+        # two digests for One, and (DBDP-155) two acquisitions of the same digest for Two.
         code, out, _ = self.propose()
         self.assertEqual(code, cap.EXIT_REVIEW)
         self.assertIn(f"LEFT OUT {ONE_PATH}: 2 different digests; choose one", out)
+        self.assertIn(f"LEFT OUT {TWO_PATH}: choose acquisition", out)
         self.assertEqual([r["path"] for r in json.loads((self.root / "draft.json").read_text())["approved"]],
-                         [TWO_PATH])
+                         [])
 
         # Only an approval naming the revised bytes archives them.
         self.approve([(ONE_PATH, REVISED), (TWO_PATH, TWO)], "approval-revised.json")
