@@ -31,3 +31,6 @@ data/dd1414/fy2026/*.md    text eol=lf
 
 # DBDP-141 companion is reproducibly generated with LF.
 output/op32_line_code.csv text eol=lf
+
+# DBDP-143 OP-5 to O-1 companion is reproducibly generated with LF.
+output/op5_o1_activity.csv text eol=lf
