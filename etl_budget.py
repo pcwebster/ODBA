@@ -167,12 +167,17 @@ VALID_EXHIBIT_TYPES = frozenset(
 
 
 def om_file_level_exhibit(output):
-    """DBDP-153: the exhibit an O&M file-level source names for itself, or
-    "Unknown" (which the post-run enum check rejects) when it names none."""
+    """DBDP-153: the exhibit an O&M file-level source names for itself.
+
+    Returns the trimmed Name only when the source is an Exhibit and the name
+    is one of OM_FILE_LEVEL_EXHIBITS; anything else, including a name that is
+    valid for another parser (R-2, OP-5, ...), is "Unknown", which the
+    post-run enum check rejects (Dot, PR #43 round 1, item 1).
+    """
     if not isinstance(output, dict) or output.get("Type") != "Exhibit":
         return "Unknown"
     name = output.get("Name")
-    if not isinstance(name, str) or not name.strip():
+    if not isinstance(name, str) or name.strip() not in OM_FILE_LEVEL_EXHIBITS:
         return "Unknown"
     return name.strip()
 

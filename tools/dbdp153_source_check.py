@@ -107,6 +107,14 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", default=None,
                     help="check only these source_file names")
     args = ap.parse_args(argv)
+    if args.only is not None:
+        # Fail closed on selectors (Dot, PR #43 round 1, item 2): an empty
+        # --only, or any name that is not one of the 20, is an error.
+        known = {p[1] for p in PINNED}
+        unknown = sorted(set(args.only) - known)
+        if not args.only or unknown:
+            ap.error("--only needs one or more of the 20 pinned source_file "
+                     f"names; unknown: {unknown or '(none given)'}")
     manifest = etl.load_source_manifest()
     todo = [p for p in PINNED if args.only is None or p[1] in args.only]
     passed, missing, failed = 0, [], []

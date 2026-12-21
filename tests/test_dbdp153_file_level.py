@@ -10,12 +10,14 @@ The original-source case runs only when ODBA_DBDP153_SOURCES names a folder
 holding the originals (tools/dbdp153_source_check.py).
 """
 import csv
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -90,6 +92,21 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(etl.om_file_level_exhibit(output), "Unknown")
         self.assertNotIn("Unknown", etl.VALID_EXHIBIT_TYPES)
 
+    def test_globally_valid_name_is_rejected_in_the_om_branch(self):
+        # Dot, PR #43 round 1, item 1: a name another parser owns (R-2,
+        # OP-5, RF-1, DHP ...) must not pass through the O&M metadata path.
+        for name in sorted(etl.VALID_EXHIBIT_TYPES - etl.OM_FILE_LEVEL_EXHIBITS):
+            with self.subTest(name=name):
+                self.assertEqual(etl.om_file_level_exhibit(
+                    {"Name": name, "Type": "Exhibit"}), "Unknown")
+        rec = self.parse("R-2.json", {"Name": "R-2", "Type": "Exhibit",
+                                      "Description": "R-2", "Children": []})
+        self.assertEqual(rec["exhibit_type"], "Unknown")
+        self.assertNotIn(rec["exhibit_type"], etl.VALID_EXHIBIT_TYPES)
+        # an unlisted exhibit name is rejected the same way
+        self.assertEqual(etl.om_file_level_exhibit(
+            {"Name": "PB-99", "Type": "Exhibit"}), "Unknown")
+
     def test_never_op5_and_other_appropriations_unchanged(self):
         self.assertNotIn("OP-5", etl.OM_FILE_LEVEL_EXHIBITS)
         self.assertEqual(etl.VALID_EXHIBIT_TYPES,
@@ -137,6 +154,25 @@ class CheckTests(unittest.TestCase):
                 problems = etl.check_om_file_level(df, companion)
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(msg, problems[0])
+
+
+class SourceCheckSelectorTests(unittest.TestCase):
+    """Dot, PR #43 round 1, item 2: --only fails closed."""
+
+    def test_empty_or_unknown_selector_is_an_error(self):
+        import dbdp153_source_check as sc
+        with tempfile.TemporaryDirectory() as tmp:
+            for only in ([], ["NOT-A-SOURCE.json"], ["OP-8.json", "OP-8.jsn"]):
+                with self.subTest(only=only):
+                    with self.assertRaises(SystemExit) as cm, \
+                            redirect_stderr(io.StringIO()):
+                        sc.main([tmp, "--only", *only])
+                    self.assertEqual(cm.exception.code, 2)
+
+    def test_known_selector_with_no_source_fails(self):
+        import dbdp153_source_check as sc
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            self.assertEqual(sc.main([tmp, "--only", "OP-8.json"]), 1)
 
 
 @unittest.skipUnless(HAVE_PARQUET, "pyarrow not installed (requirements.txt)")
