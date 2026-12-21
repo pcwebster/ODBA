@@ -145,6 +145,43 @@ JSON_AGGREGATE_FILES = {
     "OP-32A_Summary.json",
 }
 
+# ── DBDP-153: exhibits that O&M file-level metadata records come from ─────────
+# Peter c11149: each of the 20 file-level records under 01_Operation_and_
+# Maintenance is typed as the exhibit its original source names, never OP-5.
+# The source names it in GeneratedOutput.Name (Type "Exhibit"); trailing
+# spaces in the source ("ENV-30 ") are trimmed for the type only, while
+# record_id and line_item_title keep the raw Name byte for byte. Service_
+# Support.json names itself "SOF" (Code OP34Cover; its PDF is "Service-
+# Provided Support and Enabling Capabilities to United States Special
+# Operations Forces"), so "SOF" is the source's own label, not an invented
+# numbered code (Dot c11145). Anything else fails the post-run enum check.
+OM_FILE_LEVEL_EXHIBITS = frozenset({
+    "ENV-30", "OP-31", "OP-34", "OP-8", "PB-15", "PB-24", "PB-28", "PB-31Q",
+    "PB-61", "SOF",
+})
+
+# Post-run enum (DBDP-68), widened by DBDP-153 with the file-level exhibits.
+VALID_EXHIBIT_TYPES = frozenset(
+    {"P-40", "R-2", "OP-5", "RF-1", "DHP", "DHP-J-Book", "DHP-SMR"}
+    | OM_FILE_LEVEL_EXHIBITS)
+
+
+def om_file_level_exhibit(output):
+    """DBDP-153: the exhibit an O&M file-level source names for itself.
+
+    Returns the trimmed Name only when the source is an Exhibit and the name
+    is one of OM_FILE_LEVEL_EXHIBITS; anything else, including a name that is
+    valid for another parser (R-2, OP-5, ...), is "Unknown", which the
+    post-run enum check rejects (Dot, PR #43 round 1, item 1).
+    """
+    if not isinstance(output, dict) or output.get("Type") != "Exhibit":
+        return "Unknown"
+    name = output.get("Name")
+    if not isinstance(name, str) or name.strip() not in OM_FILE_LEVEL_EXHIBITS:
+        return "Unknown"
+    return name.strip()
+
+
 # ── Grid codes that contain line-item data in JSON exhibits ───────────────────
 JSON_TARGET_GRIDS = {"Op5Part1", "OP53a"}
 
@@ -1566,6 +1603,39 @@ def acronym_from_filename(fname):
     return ""
 
 
+def check_om_file_level(df, op5_companion):
+    """DBDP-153 post-run assertions. Returns problem strings (empty = pass).
+
+    1. No OP-5 record is a file-level metadata record: the DBDP-143 companion
+       carries no not_applicable / metadata_record row.
+    2. Every record typed as an O&M file-level exhibit is O&M, carries no
+       amount in any cost column, and keeps the raw-Name record_id
+       (make_id(source_file, line_item_title, 0); DBDP-106 rule unchanged).
+    """
+    problems = []
+    meta = [r["record_id"] for r in op5_companion
+            if r["o1_match_status"] == op5_o1.NOT_APPLICABLE]
+    if meta:
+        problems.append(f"{len(meta)} file-level record(s) still typed OP-5; "
+                        f"first {meta[0]!r}")
+    fl = df[df["exhibit_type"].isin(OM_FILE_LEVEL_EXHIBITS)]
+    cost = [c for c in COLUMNS if c.startswith("cost_") and c != "cost_units"]
+    with_amount = fl.loc[fl[cost].notna().any(axis=1), "record_id"].tolist()
+    if with_amount:
+        problems.append(f"{len(with_amount)} file-level record(s) carry an "
+                        f"amount; first {with_amount[0]!r}")
+    not_om = fl.loc[fl["appropriation_type"] != "O&M", "record_id"].tolist()
+    if not_om:
+        problems.append(f"{len(not_om)} file-level record(s) outside O&M; "
+                        f"first {not_om[0]!r}")
+    bad_id = [r.record_id for r in fl.itertuples(index=False)
+              if r.record_id != make_id(r.source_file, r.line_item_title, 0)]
+    if bad_id:
+        problems.append(f"{len(bad_id)} file-level record_id(s) not the "
+                        f"raw-Name content key; first {bad_id[0]!r}")
+    return problems
+
+
 def blank_record():
     """Return a dict pre-filled with all schema columns set to None/''."""
     return {col: None for col in COLUMNS}
@@ -2207,7 +2277,9 @@ def parse_json_metadata(filepath):
 
     if "01_Operation_and_Maintenance" in fpath:
         approp_type  = "O&M"
-        exhibit_type = "OP-5"
+        # DBDP-153 (Peter c11149): a file-level record is not an OP-5 line;
+        # type it as the exhibit its source names. ID and label unchanged.
+        exhibit_type = om_file_level_exhibit(output)
     elif "06_Defense_Working_Capital_Fund" in fpath:
         approp_type  = "DWCF"
         exhibit_type = "RF-1"
@@ -3292,7 +3364,6 @@ def main():
     print(f"  Cols   :  {len(df.columns)}")
 
     # -- Post-run validation --------------------------------------------------
-    VALID_EXHIBIT_TYPES = {"P-40", "R-2", "OP-5", "RF-1", "DHP", "DHP-J-Book", "DHP-SMR"}  # DBDP-68
     fails = []
 
     print()
@@ -3490,6 +3561,20 @@ def main():
         for f_ in op5_fails:
             print(f"  [FAIL] DBDP-143 OP-5/O-1   : {f_}")
         fails.append("DBDP-143_op5_o1")
+
+    # (c3b) DBDP-153 (Peter c11149; Dot c11145): file-level records stay out
+    #       of OP-5 line views. No OP-5 record is a file-level metadata record,
+    #       and every O&M file-level record is typed as the exhibit its source
+    #       names and carries no amount.
+    fl_fails = check_om_file_level(df, op5_companion)
+    if not fl_fails:
+        n_fl = int(df["exhibit_type"].isin(OM_FILE_LEVEL_EXHIBITS).sum())
+        print(f"  [PASS] DBDP-153 file-level : {n_fl:,} O&M file-level record(s) "
+              f"typed by source exhibit; 0 in OP-5")
+    else:
+        for f_ in fl_fails:
+            print(f"  [FAIL] DBDP-153 file-level : {f_}")
+        fails.append("DBDP-153_file_level")
 
     # (d) DBDP-132 0146D Private Sector Care (c10763; c10774) — only when
     #     the pinned Vol 1 source was parsed. Callable shared with the tests.

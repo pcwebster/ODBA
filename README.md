@@ -115,7 +115,11 @@ The generated files are written to `output/`:
   O-1 through the reviewed crosswalk `data/o1/op5_o1_crosswalk.csv` (four-part key:
   submission year, account, activity, line; a SAG code alone is never used). Status
   is `matched`, `unspecified` (no rule, or the OP-5 and O-1 amounts did not tie on
-  the fixed funding lanes) or `not_applicable` (metadata exhibits with no amounts).
+  the fixed funding lanes) or `not_applicable` (a file-level metadata record typed
+  OP-5). Since DBDP-153 the 20 O&M file-level records (ENV-30, OP-31, OP-34, OP-8,
+  PB-15, PB-24, PB-28, PB-31Q, PB-61 and SOF, one each per year) carry the exhibit
+  type their own source names, so they are not OP-5 records and the post-run check
+  requires no `not_applicable` row.
   `source_output_label` keeps the OP-5 file's own label byte for byte; the wide
   table's four structure columns hold the O-1 values and stay blank when not
   matched. No O-1 amount is copied. In the consumption layer only,
