@@ -104,10 +104,10 @@ class EnrichmentTests(unittest.TestCase):
     # ── pinned counts (c10924; Dot reproduced c10932) ──────────────────────
     def test_pinned_counts(self):
         self.assertEqual(self.summary["counts"], {
-            (2026, "matched"): 263, (2026, "not_applicable"): 10,
-            (2026, "unspecified"): 1,
-            (2027, "matched"): 254, (2027, "not_applicable"): 10,
-            (2027, "unspecified"): 6})
+            # DBDP-153 (Peter c11149): the 20 file-level records are no
+            # longer typed OP-5, so none is not_applicable (Dot c11145: 524).
+            (2026, "matched"): 263, (2026, "unspecified"): 1,
+            (2027, "matched"): 254, (2027, "unspecified"): 6})
         self.assertEqual((self.summary["groups_matched"], self.summary["groups"]),
                          (92, 94))
         self.assertEqual(op5_o1.check(self.base, self.filled, self.companion), [])
@@ -232,10 +232,12 @@ class EnrichmentTests(unittest.TestCase):
         self.assertIn("O&amp;M", labels)
         self.assertIn("Cyber", labels)
 
-    def test_metadata_records_not_applicable(self):
+    def test_no_metadata_records_left_in_op5(self):
+        # DBDP-153 retyped the 20 file-level records to their own exhibits;
+        # the metadata_record branch stays as a guard and now matches none.
         meta = [r for r in self.companion if r["o1_match_status"] == "not_applicable"]
-        self.assertEqual(len(meta), 20)
-        self.assertEqual({r["o1_match_reason"] for r in meta}, {"metadata_record"})
+        self.assertEqual(meta, [])
+        self.assertEqual(len(self.companion), 524)
 
     def test_no_amount_copied_and_nothing_else_changed(self):
         self.assertEqual(list(self.filled.columns), list(self.base.columns))
