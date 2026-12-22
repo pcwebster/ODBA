@@ -386,7 +386,7 @@ def map_year_slots(records, manifest, calibration=None):
     for r in records:
         slots = r.pop("_by_slots", None)
         source = r.get("source_file")
-        entry = manifest.get(source)
+        entry = source_entry(manifest, source)
         if entry is None:
             if slots is None and not any(
                     r.get(c) is not None for c in ("cost_prior_year",
@@ -503,22 +503,260 @@ INGEST_STATUSES = {"parsed", "control-only", "overlap-skipped",
                    "unsupported-taggedpdf"}
 RECORD_EMITTING_STATUS = "parsed"
 
+# ── DBDP-154: the registry is keyed by submission year + path ────────────────
+# Peter c11151 (design: Dot c11137/c11142; build c11157). Each entry lives
+# under "<budget_year>:<path>", path relative to the ETL data root (PB27 at
+# the root, PB26 under FY2026/). Identity is (budget_year, path); SHA-256 is
+# integrity evidence, never identity. Every entry also names its
+# `source_file`: the record-lineage name that record_id, data_vintage and
+# every per-record join have always used (the legacy basename key, carried
+# forward unchanged by tools/dbdp154_rekey_manifest.py). Two rules keep that
+# name safe:
+#   * it is unique across the registry (load-time hard stop), so a record's
+#     source_file reaches exactly one entry;
+#   * a LEGACY lookup by a bare file name (manifest[name]) refuses a name that
+#     is also the on-disk basename of a different entry: that reference is
+#     ambiguous and fails explicitly instead of picking one (c11142).
+# File discovery and the integrity gate resolve on-disk files by path, never
+# by basename; parsers still name records after the file they open, and the
+# ETL hard-stops if that name is not the entry's registered source_file.
+MANIFEST_KEY_RE = re.compile(r"^(\d{4}):(.+)$")
+MANIFEST_IDENTITY_FIELDS = ("path", "source_file")
+
+
+class ManifestError(Exception):
+    """The registry breaks the DBDP-154 identity contract."""
+
+
+class AmbiguousSourceReference(ManifestError):
+    """A legacy file-name reference that more than one entry could mean."""
+
+
+def manifest_key(budget_year, path):
+    """Canonical registry key: submission year + canonical relative path."""
+    return f"{budget_year}:{path}"
+
+
+def manifest_path_problem(path):
+    """Why `path` is not a canonical registry path, or None if it is."""
+    if not isinstance(path, str) or not path:
+        return "empty or not text"
+    if ("\\" in path or path.startswith("/") or re.match(r"^[A-Za-z]:", path)
+            or any(part in ("", ".", "..") for part in path.split("/"))):
+        return "not a relative POSIX path inside the data root"
+    if any(part != part.strip() for part in path.split("/")):
+        return "a path segment starts or ends with whitespace"
+    if unicodedata.normalize("NFC", path) != path:
+        return "not NFC-normalised"
+    return None
+
+
+def _no_duplicate_keys(pairs):
+    """json object_pairs_hook: a repeated key is a hard stop, never the
+    silent last-wins of json.load (c11137: reject duplicate canonical keys)."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ManifestError(f"duplicate key {key!r} in the registry")
+        out[key] = value
+    return out
+
+
+def data_root_relative(filepath, root=None):
+    """POSIX path of `filepath` relative to the data root, or None if it is
+    outside. Lexical first (a junction or symlinked folder inside the root
+    keeps its in-tree path), then fully resolved."""
+    p, base = Path(filepath), Path(root if root is not None else DATA_DIR)
+    for a, b in ((p.absolute(), base.absolute()), (p.resolve(), base.resolve())):
+        try:
+            return a.relative_to(b).as_posix()
+        except ValueError:
+            continue
+    return None
+
+
+class SourceManifest:
+    """The loaded registry (DBDP-154).
+
+    Read-only views:
+      by_key(key) / by_path(path)    canonical identity lookups
+      entry_for_file(filepath)       the entry for an on-disk file, by its
+                                     path under the data root
+      by_source_file(name)           strict record-lineage lookup (unique)
+      manifest[name], .get(name)     LEGACY file-name lookup, by source_file;
+                                     raises AmbiguousSourceReference when the
+                                     name is also another entry's basename
+    Iteration, len(), keys()/values()/items() run over source_file names in
+    sorted order, so existing per-record callers read it as before.
+    """
+
+    def __init__(self, entries):
+        self._entries = dict(entries)
+        self._by_path, self._by_source = {}, {}
+        self._by_basename = {}
+        for key, entry in sorted(self._entries.items()):
+            path, name = entry["path"], entry["source_file"]
+            if path in self._by_path:
+                raise ManifestError(f"path {path!r} registered twice "
+                                    f"({self._by_path[path]} and {key})")
+            if name in self._by_source:
+                raise ManifestError(
+                    f"source_file {name!r} registered twice "
+                    f"({manifest_key(self._by_source[name]['budget_year'], self._by_source[name]['path'])} "
+                    f"and {key}): records from the two files would share a "
+                    f"lineage name, so rule selection, amount controls and "
+                    f"record_id could not keep them apart")
+            self._by_path[path] = key
+            self._by_source[name] = entry
+            self._by_basename.setdefault(path.rsplit("/", 1)[-1], []).append(key)
+
+    # canonical identity
+    def canonical_items(self):
+        return sorted(self._entries.items())
+
+    def by_key(self, key):
+        return self._entries.get(key)
+
+    def by_path(self, path):
+        key = self._by_path.get(path)
+        return None if key is None else self._entries[key]
+
+    def entry_for_file(self, filepath, root=None):
+        rel = data_root_relative(filepath, root)
+        return None if rel is None else self.by_path(rel)
+
+    # record lineage
+    def by_source_file(self, name):
+        return self._by_source.get(name)
+
+    # legacy mapping view
+    def _legacy(self, name):
+        entry = self._by_source.get(name)
+        others = [k for k in self._by_basename.get(name, ())
+                  if self._entries[k] is not entry]
+        if others and (entry is not None or len(others) > 1):
+            mine = ([manifest_key(entry["budget_year"], entry["path"])]
+                    if entry is not None else [])
+            raise AmbiguousSourceReference(
+                f"legacy file-name reference {name!r} is ambiguous: it could "
+                f"mean {sorted(mine + others)}; resolve by (budget_year, path) "
+                f"or by the registered source_file (DBDP-154 c11142)")
+        return entry
+
+    def __getitem__(self, name):
+        entry = self._legacy(name)
+        if entry is None:
+            raise KeyError(name)
+        return entry
+
+    def get(self, name, default=None):
+        entry = self._legacy(name)
+        return default if entry is None else entry
+
+    def __contains__(self, name):
+        return self._legacy(name) is not None
+
+    def __iter__(self):
+        return iter(sorted(self._by_source))
+
+    def __len__(self):
+        return len(self._by_source)
+
+    def keys(self):
+        return sorted(self._by_source)
+
+    def values(self):
+        return [self._by_source[n] for n in sorted(self._by_source)]
+
+    def items(self):
+        return [(n, self._by_source[n]) for n in sorted(self._by_source)]
+
+
+def build_source_manifest(raw):
+    """Validate the DBDP-154 identity contract; return a SourceManifest.
+    Raises ManifestError naming the first offending entries."""
+    if not isinstance(raw, dict):
+        raise ManifestError("registry is not a JSON object")
+    bad = []
+    for key, entry in raw.items():
+        m = MANIFEST_KEY_RE.match(key)
+        if not isinstance(entry, dict):
+            bad.append(f"{key}: entry is not an object")
+            continue
+        missing = [f for f in MANIFEST_IDENTITY_FIELDS if not entry.get(f)]
+        if m is None or missing:
+            bad.append(f"{key}: not a '<budget_year>:<path>' key or missing "
+                       f"{missing or MANIFEST_IDENTITY_FIELDS}")
+            continue
+        problem = manifest_path_problem(entry["path"])
+        if problem:
+            bad.append(f"{key}: path {entry['path']!r} {problem}")
+        elif key != manifest_key(entry.get("budget_year"), entry["path"]):
+            bad.append(f"{key}: key is not budget_year {entry.get('budget_year')!r}"
+                       f" + path {entry['path']!r}")
+        name = entry["source_file"]
+        if not isinstance(name, str) or "/" in name or "\\" in name \
+                or name != name.strip():
+            bad.append(f"{key}: source_file {name!r} is not a bare file name")
+    if bad:
+        raise ManifestError(f"{len(bad)} entry(ies) break the year+path key "
+                            f"contract: {bad[:5]}{' ...' if len(bad) > 5 else ''}")
+    return SourceManifest(raw)
+
+
+def source_entry(manifest, name):
+    """Strict record-lineage lookup: the entry whose source_file is `name`.
+    Accepts a plain {name: entry} dict (unit-test doubles)."""
+    if isinstance(manifest, SourceManifest):
+        return manifest.by_source_file(name)
+    return manifest.get(name)
+
+
+def file_entry(manifest, filepath):
+    """The entry for an on-disk file: by path under the data root. A file
+    outside the data root (a test's temp copy) falls back to the LEGACY
+    name lookup, which refuses an ambiguous name."""
+    if isinstance(manifest, SourceManifest):
+        if data_root_relative(filepath) is not None:
+            return manifest.entry_for_file(filepath)   # None = unregistered
+    return manifest.get(Path(filepath).name)
+
+
+def check_record_lineage(records, entry, filepath):
+    """Problems if a parser named records after anything but the file's
+    registered source_file (DBDP-154): the name feeds record_id and every
+    per-record join, so a mismatch would cross-wire two registry entries."""
+    want = entry["source_file"]
+    got = sorted({r.get("source_file") for r in records} - {want}, key=str)
+    if got:
+        return [f"{Path(filepath).as_posix()}: parser named records {got} but "
+                f"the registry names this file {want!r} "
+                f"({manifest_key(entry['budget_year'], entry['path'])})"]
+    return []
+
 
 def load_source_manifest():
     """Load the source acquisition manifest (DBDP-87/48 via c10315;
-    DBDP-73 c10479/c10487: sha256 is the manifest's fifth file-grain fact).
+    DBDP-73 c10479/c10487: sha256 is the manifest's fifth file-grain fact;
+    DBDP-154: keyed by submission year + path).
 
     The manifest is the ONLY source for data_vintage, data_lifecycle_stage,
     and sha256 — never datetime.now(), never file mtimes. Every entry MUST
     carry a required sha256 (64 lowercase hex); hard-fails on load if any
     entry is missing it or it is malformed (DBDP-73 c10479: "the manifest
-    loader hard-fails on a missing or malformed sha256").
+    loader hard-fails on a missing or malformed sha256"). DBDP-154: a
+    duplicate key, a key that is not budget_year + path, an unsafe path, or a
+    path or source_file registered twice is a hard stop too.
     """
     if not MANIFEST_FILE.exists():
         print(f"  [FATAL] source manifest not found: {MANIFEST_FILE}")
         sys.exit(1)
-    with open(MANIFEST_FILE, encoding="utf-8") as fh:
-        manifest = json.load(fh)
+    try:
+        with open(MANIFEST_FILE, encoding="utf-8") as fh:
+            manifest = json.load(fh, object_pairs_hook=_no_duplicate_keys)
+    except ManifestError as exc:
+        print(f"  [FATAL] source manifest: {exc} (DBDP-154)")
+        sys.exit(1)
     bad = [f for f, entry in manifest.items()
            if not SHA256_RE.fullmatch(entry.get("sha256", ""))]
     if bad:
@@ -543,7 +781,11 @@ def load_source_manifest():
               f"{sorted(INGEST_STATUSES)}, DBDP-103): {bad_status[:5]}"
               f"{' ...' if len(bad_status) > 5 else ''}")
         sys.exit(1)
-    return manifest
+    try:
+        return build_source_manifest(manifest)
+    except ManifestError as exc:
+        print(f"  [FATAL] source manifest: {exc} (DBDP-154)")
+        sys.exit(1)
 
 
 def sha256_of(filepath):
@@ -590,9 +832,17 @@ def verify_file_integrity(filepath, manifest):
     sources AND control-only aggregate reads. Successful verifications are
     recorded (VERIFICATION_EVENTS) so the ordering invariant "verified
     before consumed" is provable rather than asserted.
+
+    DBDP-154: the entry is found by the file's path under the data root
+    (budget_year + path identity), never by basename, so a same-named file
+    from another submission can never lend it its hash. Returns the entry.
     """
     fname = Path(filepath).name
-    entry = manifest.get(fname)
+    try:
+        entry = file_entry(manifest, filepath)
+    except AmbiguousSourceReference as exc:
+        print(f"  [FATAL] integrity: {exc}")
+        sys.exit(1)
     if entry is None:
         print(f"  [FATAL] integrity: {fname} has no source_manifest.json "
               f"entry — cannot verify before parsing (DBDP-73)")
@@ -606,6 +856,7 @@ def verify_file_integrity(filepath, manifest):
               f"committed manifest hash)")
         sys.exit(1)
     VERIFICATION_EVENTS.append((_next_seq(), fname))
+    return entry
 
 
 def read_control_totals(control_files, manifest):
@@ -1360,7 +1611,7 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
     # ── dim_budget_cycle — a VERBATIM manifest projection, nothing computed ─
     dim_cycle = []
     for fname in sorted({r["source_file"] for r in fact_rows}):
-        entry = manifest[fname]
+        entry = source_entry(manifest, fname)
         dim_cycle.append({
             "source_file":      fname,
             "budget_year":      int(entry["budget_year"]),
@@ -3076,7 +3327,7 @@ def collect_files(manifest):
             for f in sorted(list(folder_path.rglob("*.xml"))
                             + list(folder_path.rglob("*.json")),
                             key=lambda path: source_file_order_key(path, DATA_DIR)):
-                entry = manifest.get(f.name)
+                entry = file_entry(manifest, f)   # DBDP-154: by path
                 if entry is None:
                     unregistered.append(str(f.relative_to(DATA_DIR)))
                     continue
@@ -3129,6 +3380,7 @@ def main():
 
     all_records = []
     errors      = []
+    lineage_fails = []   # DBDP-154: records must carry the registered name
 
     # ── Parse XML files (P-1, R-1) ───────────────────────────────────────────
     print("── Parsing XML files ─────────────────────────────────────────")
@@ -3145,12 +3397,13 @@ def main():
             print(f"  [SKIP] Unknown XML folder: {fp.relative_to(DATA_DIR)}")
             continue
 
-        verify_file_integrity(fp, manifest)
+        entry = verify_file_integrity(fp, manifest)
         note_consuming_read(fp, "parse")
         # DBDP-103: manifest-declared per-file agency allowlist (volume books)
-        allowlist = manifest[fp.name].get("agency_allowlist")
+        allowlist = entry.get("agency_allowlist")
         try:
             recs = parser(fp, allowlist=allowlist)
+            lineage_fails += check_record_lineage(recs, entry, fp)
             all_records.extend(recs)
             tag = f" [allowlist:{','.join(allowlist)}]" if allowlist else ""
             print(f"  [{label}]  {fp.name:<60}  {len(recs):>4} records{tag}")
@@ -3162,9 +3415,10 @@ def main():
     print()
     print("── Parsing MHS J-Book XML files ──────────────────────────────")
     for fp in mhs_files:
-        verify_file_integrity(fp, manifest)
+        entry = verify_file_integrity(fp, manifest)
         try:
             recs = parse_mhs_xml(fp, manifest)
+            lineage_fails += check_record_lineage(recs, entry, fp)
             all_records.extend(recs)
             vol = "Vol1" if "Vol1" in fp.name else "Vol2"
             print(f"  [MHS-{vol}]  {fp.name:<60}  {len(recs):>4} records")
@@ -3179,10 +3433,11 @@ def main():
         # Aggregate skipping is now a manifest property (`overlap-skipped` /
         # `control-only`), applied in collect_files() — the FY27 basename set
         # could not catch the FY2026_-prefixed twins (c10469 §2).
-        verify_file_integrity(fp, manifest)
+        entry = verify_file_integrity(fp, manifest)
         note_consuming_read(fp, "parse")
         try:
             recs = parse_json_exhibit(fp)
+            lineage_fails += check_record_lineage(recs, entry, fp)
             all_records.extend(recs)
             mode = "grid" if any(
                 r.get("line_item_title") and r.get("cost_fy2027") is not None
@@ -3192,6 +3447,13 @@ def main():
         except Exception as e:
             errors.append((str(fp), str(e)))
             print(f"  [ERROR] {fp.name}: {e}")
+
+    # DBDP-154: a record named after anything but its file's registered
+    # source_file would join to another entry. Hard stop, before any join.
+    if lineage_fails:
+        for m_ in lineage_fails:
+            print(f"  [FATAL] record lineage: {m_} (DBDP-154)")
+        sys.exit(1)
 
     # ── Control-only reads (DBDP-103 c10501 / TC-B1-CO-01) ───────────────────
     # These files are opened for declared control totals ONLY — never record
@@ -3289,13 +3551,15 @@ def main():
     # a silent mislabel. Reuses the manifest loaded at the top of main()
     # (DBDP-73) — one read, one consistent view for the whole run.
     parsed_files = set(df["source_file"].unique())
-    missing = sorted(parsed_files - set(manifest))
+    missing = sorted(f for f in parsed_files if source_entry(manifest, f) is None)
     if missing:
         print(f"  [FATAL] {len(missing)} parsed source file(s) missing from "
               f"{MANIFEST_FILE.name}: {missing[:5]}{' ...' if len(missing) > 5 else ''}")
         sys.exit(1)
-    df["data_vintage"]         = df["source_file"].map(lambda f: manifest[f]["acquisition_date"])
-    df["data_lifecycle_stage"] = df["source_file"].map(lambda f: manifest[f]["lifecycle_stage"])
+    df["data_vintage"]         = df["source_file"].map(
+        lambda f: source_entry(manifest, f)["acquisition_date"])
+    df["data_lifecycle_stage"] = df["source_file"].map(
+        lambda f: source_entry(manifest, f)["lifecycle_stage"])
 
     # ── budget_year is manifest-derived, authoritatively (DBDP-103) ──────────
     # AR c10430 binding note (b), discharged here: FY26 file headers are
@@ -3303,7 +3567,7 @@ def main():
     # registry — not the file — decides a row's year. This overwrite is
     # unconditional: whatever a parser read from a header never survives.
     df["budget_year"] = df["source_file"].map(
-        lambda f: float(manifest[f]["budget_year"]))
+        lambda f: float(source_entry(manifest, f)["budget_year"]))
 
     # (Year placement already done by map_year_slots() before the frame was
     # built — c10529 §1 supersedes c10469 §4's request-year-only wording.)
@@ -3312,11 +3576,12 @@ def main():
     # Only `parsed` files may emit records — declared, then asserted.
     emitted = set(df["source_file"].unique())
     illegal = sorted(f for f in emitted
-                     if manifest[f]["ingest_status"] != RECORD_EMITTING_STATUS)
+                     if source_entry(manifest, f)["ingest_status"]
+                     != RECORD_EMITTING_STATUS)
     if illegal:
         print(f"  [FATAL] {len(illegal)} file(s) emitted records despite a "
               f"non-'parsed' ingest_status (DBDP-103): "
-              f"{[(f, manifest[f]['ingest_status']) for f in illegal[:5]]}")
+              f"{[(f, source_entry(manifest, f)['ingest_status']) for f in illegal[:5]]}")
         sys.exit(1)
 
     # funding_type / funding_type_signal stay genuinely NULL until the B5
@@ -3402,7 +3667,7 @@ def main():
     null_ls = (df["data_lifecycle_stage"].isna() | (df["data_lifecycle_stage"] == "")).sum()
     bad_enum = set(df["data_lifecycle_stage"].unique()) - LIFECYCLE_STAGES - {""}
     ls_mismatch = (df["data_lifecycle_stage"]
-                   != df["source_file"].map(lambda f: manifest_chk.get(f, {}).get("lifecycle_stage"))).sum()
+                   != df["source_file"].map(lambda f: (source_entry(manifest_chk, f) or {}).get("lifecycle_stage"))).sum()
     if null_ls == 0 and not bad_enum and ls_mismatch == 0:
         print(f"  [PASS] data_lifecycle_stage: 100% populated, in 6-value enum, "
               f"== manifest ({len(df):,} records)")
@@ -3425,7 +3690,7 @@ def main():
     bad_dv = (~df["data_vintage"].map(_valid_vintage)).sum()
     pair_mismatch = 0
     for sf, dv in df[["source_file", "data_vintage"]].drop_duplicates().itertuples(index=False):
-        if manifest_chk.get(sf, {}).get("acquisition_date") != dv:
+        if (source_entry(manifest_chk, sf) or {}).get("acquisition_date") != dv:
             pair_mismatch += 1
     if bad_dv == 0 and pair_mismatch == 0:
         print(f"  [PASS] data_vintage        : 100% valid ISO dates in range, "
@@ -3579,7 +3844,7 @@ def main():
     # (d) DBDP-132 0146D Private Sector Care (c10763; c10774) — only when
     #     the pinned Vol 1 source was parsed. Callable shared with the tests.
     if (MHS_PSCP_SOURCE in set(df["source_file"])
-            and manifest_chk.get(MHS_PSCP_SOURCE, {}).get("sha256") == MHS_PSCP_SHA256):
+            and (source_entry(manifest_chk, MHS_PSCP_SOURCE) or {}).get("sha256") == MHS_PSCP_SHA256):
         pscp_fails = check_mhs_pscp(df, MHS_PSCP_CONTROLS)
         if not pscp_fails:
             print(f"  [PASS] DBDP-132 0146D      : 1 record, FY2027 "

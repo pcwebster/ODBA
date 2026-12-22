@@ -8,7 +8,12 @@ manifest are not in the gate. O-1 and DD 1414 remain on their separate pins.
 This is a local preflight, not proof that either provider has the full corpus.
 
 The inventory was compared to `data/source_manifest.json` at its recorded
-commit and to the retained replay bundle. The manifest is not rewritten.
+commit and to the retained replay bundle. DBDP-154 later re-keyed that
+manifest by submission year plus path (`"<budget_year>:<path>"`, each entry
+adding `path` and `source_file`). Its legacy projection
+(`tools/dbdp154_rekey_manifest.py --check`) is still byte for byte the
+registry this inventory pins, and each archived input's `path` here equals
+its manifest `path`.
 `inventory.sha256` duplicates the reviewed pin for portability. Obtain the
 expected digest separately from the restored copy, from the reviewed Git commit
 or a separate trusted recovery record. Do not trust a pin solely because it is

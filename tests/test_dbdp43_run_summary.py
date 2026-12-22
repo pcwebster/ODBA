@@ -119,7 +119,10 @@ class RunSummarySheetTests(unittest.TestCase):
         self.assertEqual(life["Records Checked"], len(self.sheets["All Records"]))
 
     def test_vintage_and_file_count_come_from_manifest(self):
-        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        # DBDP-154: the registry is keyed by year + path; records join by
+        # the source_file each entry names.
+        manifest = {e["source_file"]: e
+                    for e in json.loads(MANIFEST.read_text(encoding="utf-8")).values()}
         prov = dict(self.summary["provenance"].itertuples(index=False))
         files = set(self.sheets["All Records"]["source_file"])
         self.assertEqual(prov["Source files contributing records"], len(files))

@@ -242,10 +242,14 @@ def main():
 
     entries = {}
     for path in paths:
-        name = path.name
-        entry_manifest = manifest.get(name)
+        entry_manifest = etl.file_entry(manifest, path)   # DBDP-154: by path
         if entry_manifest is None:
             continue
+        name = entry_manifest["source_file"]
+        if name != path.name:
+            sys.exit(f"[FATAL] {path}: registered source_file {name!r} is not "
+                     f"the on-disk name; the ledger is keyed by source_file "
+                     f"(DBDP-154)")
         if entry_manifest.get("ingest_status") != etl.RECORD_EMITTING_STATUS:
             continue          # only record-emitting files can anchor anything
         year = int(entry_manifest["budget_year"])
