@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from tools import dbdp154_rekey_manifest as rekey
 from tools.verify_source_archive import load_inventory, main, verify_tree
 
 REPO = Path(__file__).resolve().parents[1]
@@ -67,13 +68,16 @@ class ArchiveTests(unittest.TestCase):
         registered = (REPO / "data/source_manifest.json").read_bytes()
         # The archived manifest pin is for the Git LF version, not a CRLF checkout.
         registered = registered.replace(b"\r\n", b"\n")
-        self.assertEqual(hashlib.sha256(registered).hexdigest(),
-                         json.loads(INVENTORY.read_bytes())["source_manifest_sha256"])
+        # DBDP-154: the registry is now keyed by year + path. Its legacy
+        # projection (source_file keys, the two added fields dropped) must
+        # still be the reviewed registry the inventory pins, byte for byte.
         manifest = json.loads(registered)
-        required = {k: v["sha256"] for k, v in manifest.items()
+        self.assertEqual(hashlib.sha256(rekey.dump(rekey.legacy_projection(manifest))).hexdigest(),
+                         json.loads(INVENTORY.read_bytes())["source_manifest_sha256"])
+        required = {v["path"]: v["sha256"] for v in manifest.values()
                     if v["ingest_status"] in {"parsed", "control-only"}}
         self.assertEqual(len(required), 175)
-        self.assertEqual({Path(k).name: v[0] for k, v in inventory.items()}, required)
+        self.assertEqual({k: v[0] for k, v in inventory.items()}, required)
         self.assertEqual(sum(size for _, size in inventory.values()), 214303117)
 
     def test_changed_pin_fails_cli(self):

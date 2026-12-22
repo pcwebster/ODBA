@@ -62,9 +62,12 @@ entry needs a new ledger and a new approval.
 Plans may not name a path in the 175-file gate (case-insensitive), so
 nothing is added to that baseline. Nothing here edits
 `data/source_manifest.json`; registering captured files for the ETL is
-separate work. The manifest is keyed by file name, and the recovered FY26
-`SOCOM_OP-5.json` shares its name with the registered FY27 file, so that
-registration waits on DBDP-154.
+separate work. DBDP-154 step 1 keys the manifest by submission year plus
+path, so the recovered FY26 `SOCOM_OP-5.json` no longer collides with the
+registered FY27 file in the registry. Registering the five recovered links
+is DBDP-154 step 2: it needs the captured bytes (path, SHA-256, size) that
+Peter approves, and a distinct record-lineage `source_file` for the FY26
+`SOCOM_OP-5.json`, because the ETL refuses a lineage name used twice.
 
 ## Plans in this change
 

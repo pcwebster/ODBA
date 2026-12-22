@@ -250,7 +250,7 @@ def cv_legs(post):
 
 
 def ex02_legs():
-    m = json.load(open(REPO / "data" / "source_manifest.json", encoding="utf-8"))
+    m = etl.load_source_manifest()   # DBDP-154: legacy name view
     for fname, parser, expect in (
             ("PB_2026_PDW_VOL_1.xml", etl.parse_procurement_xml, 3),
             ("PB_2026_RDTE_VOL_5.xml", etl.parse_rdte_xml, 7)):
@@ -270,7 +270,7 @@ def ex02_legs():
 
 def co01_legs():
     """TC-B1-CO-01 (c10504 binding definition) — control-only tamper + ordering."""
-    m = json.load(open(REPO / "data" / "source_manifest.json", encoding="utf-8"))
+    m = etl.load_source_manifest()   # DBDP-154: legacy name view
     control = [f for f, e in m.items() if e["ingest_status"] == "control-only"]
     case("CO-01.0 control-only set declared", len(control) == 3, str(sorted(control)))
 
@@ -322,7 +322,7 @@ def dhppb11_legs(post):
     a representative tamper on that path too, not just on the standalone
     control-only files.
     """
-    m = json.load(open(REPO / "data" / "source_manifest.json", encoding="utf-8"))
+    m = etl.load_source_manifest()   # DBDP-154: legacy name view
     fname = "00-DHP_Vols_I_and_II_PB26.json"
     src = next(REPO.joinpath("FY2026").rglob(fname))
     spec = etl.DHP_CONTROL_GRID[fname]
