@@ -1,0 +1,2 @@
+# CI-only static scan; runtime lock unchanged.
+bandit==1.9.4

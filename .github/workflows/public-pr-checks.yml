@@ -1,0 +1,44 @@
+name: Public ODBA PR checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  fast-regressions:
+    name: Fast public regression checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13.5'
+      - name: Install hash-pinned runtime wheels
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+      - name: Run explicit public fixture checks
+        run: python tools/run_pr_checks.py
+  bandit:
+    name: Bandit static scan (informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13.5'
+      - name: Install hash-pinned Bandit wheels
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
+      - name: Scan tracked production Python
+        run: python tools/run_pr_bandit.py
