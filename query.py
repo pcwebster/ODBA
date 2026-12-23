@@ -26,6 +26,7 @@ from pathlib import Path
 
 import duckdb
 
+from etl_budget import NON_ADDITIVE_BY26_IDS
 from op32_codes import FILENAME as OP32_FILENAME, SOURCE as OP32_SOURCE, read_codes
 
 if hasattr(sys.stdout, "reconfigure"):   # Windows console: render UTF-8 data
@@ -67,7 +68,7 @@ _AGG_SQL = """
            SUM(cost_fy2027)                AS cost_fy2027,
            data_lifecycle_stage,
            array_agg(DISTINCT source_file) AS source_file
-    FROM budget
+    FROM budget_additive
     GROUP BY {key}, data_lifecycle_stage
     ORDER BY cost_fy2027 DESC"""
 
@@ -101,7 +102,7 @@ def canned_plan(name, arg):
     if name == "by-source":
         return [(f"lines from {arg}",
                  "SELECT * FROM budget WHERE source_file = ?", [arg], False),
-                (f"sum for {arg}",
+                (f"raw source sum for {arg} (not an additive cross-source total)",
                  "SELECT COUNT(*) AS line_items, SUM(cost_fy2027) AS cost_fy2027,"
                  " data_lifecycle_stage, array_agg(DISTINCT source_file) AS source_file"
                  " FROM budget WHERE source_file = ? GROUP BY data_lifecycle_stage",
@@ -117,7 +118,13 @@ def connect(parquet_file=None):
     so 'budget' stays read-only: read_parquet cannot write back and DML on a
     view is refused (e.g. EXPLAIN ANALYZE DELETE, which is an exempt token)."""
     con = duckdb.connect()
-    con.read_parquet(str(parquet_file or PARQUET_FILE)).create_view("budget")
+    relation = con.read_parquet(str(parquet_file or PARQUET_FILE))
+    relation.create_view("budget")
+    # The wide source view stays raw for trace/find/by-source. Only the
+    # default reconciled aggregations use this reviewed subset. The six
+    # affected rows carry amounts only in BY26 FY25/26 lanes.
+    ids = ", ".join("'" + rid + "'" for rid in sorted(NON_ADDITIVE_BY26_IDS))
+    relation.filter("NOT (budget_year = 2026 AND record_id IN (" + ids + "))").create_view("budget_additive")
     return con
 
 

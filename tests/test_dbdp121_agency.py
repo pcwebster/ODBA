@@ -259,9 +259,9 @@ class CommittedSetTests(unittest.TestCase):
         with open(CONSUME / "consumption_schema.json", encoding="utf-8") as fh:
             cls.schema = json.load(fh)
 
-    def test_contract_v2(self):
+    def test_contract_v3(self):
         self.assertEqual(self.schema["_schema"],
-                         "odba/dbdp-114/consumption-contract/2")
+                         "odba/dbdp-114/consumption-contract/3")
         self.assertEqual(self.schema["tables"]["dim_agency.csv"]["grain"],
                          ["agency_code"])
         cols = self.schema["tables"]["fact_budget_long.csv"]["columns"]

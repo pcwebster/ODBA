@@ -1166,7 +1166,10 @@ GROUPING_RULE_GUIDANCE = (
     "fydp_projection is in both the BY2026 and BY2027 submissions). A "
     "labeled comparison may show each budget_year side by side, but no "
     "subtotal or grand total may add values across budget_year or across "
-    "amount_basis. This holds within one agency_code too (DBDP-121 S3): "
+    "amount_basis. For reconciled totals also filter is_additive = 1. "
+    "Unfiltered amount_musd is raw source evidence, not an additive total. "
+    "DBDP-152 preserves both copies of six BY26 OP-5 duplicate groups. "
+    "This holds within one agency_code too (DBDP-121 S3): "
     "agency_code groups an agency across submissions, so summing one "
     "agency_code over budget_year is undefined (e.g. agency_code OSD for "
     "funding_fy 2028 fydp_projection is 0 in BY2026 and 29413.209 in "
@@ -1451,6 +1454,90 @@ def _long_rows(df, coverage, resolve_agency):
     return fact_rows
 
 
+
+# DBDP-152 c11148: only these source-confirmed BY26 OP-5 groups are
+# non-additive. Four Joint Staff overviews match detail files (two are
+# one-to-many); for 012D retain the agency-attributed CYBERCOM overview.
+# The raw wide/long source values remain untouched.
+_DUPLICATE_GROUPS = (
+    ("1-TJS_OP-5.json", "2e88d384c3de75920116", "TJS",
+     "2-TJS_Sub-OPS OP-5.json", "TJS",
+     "03d7e52fffccd3922edf 0a16c6eeebee9347fbee 2a1715e370832b746d8e "
+     "3e5c6844b4cc5a819c32 454df14dd68e30340618 4fbbfb8fbdefdc709707 "
+     "57f0e861bd73d997a112 5bb665e0bb31caff052c 70221719c4d5062ddcbb "
+     "a56b7f34bc5d38734496 b661c3cc91bfa532a475 bcc46e768cd7292bfc28 "
+     "bdfe9b6698544e4fb728 cfb78ff0114419472572 d2bf01543d934e447f69 de99d5de9f2699b0eac7",
+     "444.943000", "414.097000", False),
+    ("1-TJS_OP-5.json", "3c701b7f8242e358313d", "TJS",
+     "3-TJS_NDU_OP-5.json", "TJS",
+     "06552bfbb095f728b0ac 0c7e7549cbe64353aa5e 574da6f227ee2929217a "
+     "752c77309a4d21001d9b 945f44fdb17a37e92ebb b80a215f4820a7a1af42 "
+     "bb439b06a4abb12d2a7f c8d6e3fff2d0e1ad681d d2a39278ea3d80f9e795",
+     "128.622000", "124.869000", False),
+    ("1-TJS_OP-5.json", "1877c322d5e853e98ef1", "TJS",
+     "4-TJS_JTEEP_OP-5.json", "TJS", "74f9fb3d2ed917d3bd91",
+     "669.508000", "1026.502000", False),
+    ("1-TJS_OP-5.json", "5fdbefef7b79693042ca", "TJS",
+     "5-TJS_Cyber_OP-5.json", "TJS", "388dbe3d2dd3e2322776",
+     "8.991000", "9.086000", False),
+    ("CYBERCOM_OP-5.json", "ab60d9acd21f0024ffb6", "CYBERCOM",
+     "CYBERCOM_Headquarters_OP-5.json", "CYBERCOM", "c70cda03fc5fec3b2cd2",
+     "315.096000", "314.284000", False),
+    ("CYBERCOM_OP-5.json", "445e9f94fdbc9f7ee8ed", "CYBERCOM",
+     "Cyberspace_Operations_OP-5.json", "NONAGENCY", "f171c47616f417ffdd31",
+     "1314.422000", "1300.384000", True),
+)
+NON_ADDITIVE_BY26_IDS = frozenset(
+    detail if keep_overview else overview
+    for _, overview, _, _, _, detail, _, _, keep_overview in _DUPLICATE_GROUPS
+)
+
+
+def classify_additivity(facts, *, require_all=False):
+    """Validate source identity, membership, attribution and the two lanes.
+
+    Mutates only the new flags after the entire gate passes. Production
+    requires the complete six-group set, including when all are missing.
+    The optional partial mode is for isolated fixture/subset generators;
+    any presence of an affected source triggers the complete gate.
+    """
+    by26 = [r for r in facts if int(r["budget_year"]) == 2026]
+    sources = {f for g in _DUPLICATE_GROUPS for f in (g[0], g[3])}
+    affected = [r for r in by26 if r["source_file"] in sources]
+    if affected or require_all:
+        expected_members = {}
+        for overview_file, overview, overview_agency, detail_file, detail_agency, detail, fy25, fy26, _ in _DUPLICATE_GROUPS:
+            expected_members.setdefault(overview_file, set()).add(overview)
+            expected_members[detail_file] = set(detail.split())
+            for fy, basis, control in ((2025, "estimate", fy25), (2026, "request", fy26)):
+                def select(file, ids, agency):
+                    rows = [r for r in affected if r["source_file"] == file
+                            and int(r["funding_fy"]) == fy and r["record_id"] in ids]
+                    if (len(rows) != len(ids) or {r["record_id"] for r in rows} != ids
+                            or any(r["agency_code"] != agency or r["amount_basis"] != basis
+                                   or r["data_lifecycle_stage"] != "Budget Request" for r in rows)):
+                        raise ValueError(f"DBDP-152: {file} {fy} group membership/agency/basis mismatch")
+                    return sum((Decimal(r["amount_musd"]) for r in rows), Decimal(0))
+                over = select(overview_file, {overview}, overview_agency)
+                detail_total = select(detail_file, set(detail.split()), detail_agency)
+                if over != detail_total or over != Decimal(control):
+                    raise ValueError(f"DBDP-152: {overview_file}/{detail_file} {fy} no longer ties to {control}: {over} vs {detail_total}")
+        actual = [(r["source_file"], r["record_id"], int(r["funding_fy"])) for r in affected]
+        expected = {(file, rid, fy) for file, ids in expected_members.items()
+                    for rid in ids for fy in (2025, 2026)}
+        if set(actual) != expected or len(actual) != len(expected):
+            raise ValueError("DBDP-152: unexpected, missing or duplicated funding observations in fixed groups")
+        # A fixed excluded ID cannot appear under a different source.
+        if any(r["record_id"] in NON_ADDITIVE_BY26_IDS and r["source_file"] not in sources for r in by26):
+            raise ValueError("DBDP-152: excluded ID moved to another source")
+    for row in facts:
+        row["is_additive"] = int(not (
+            int(row["budget_year"]) == 2026
+            and row["record_id"] in NON_ADDITIVE_BY26_IDS
+            and int(row["funding_fy"]) in (2025, 2026)))
+    return facts
+
+
 def _j3_conservation_problems(df, coverage, fact_rows, limit=5):
     """J3 (c10762): raw-group row count and Decimal total, wide vs long.
 
@@ -1494,7 +1581,7 @@ def _j3_conservation_problems(df, coverage, fact_rows, limit=5):
 
 def build_consumption_set(df, manifest, coverage, out_dir=None,
                           agency_map_path=None, op5_status=None,
-                          legacy_pre_dbdp143=False):
+                          legacy_pre_dbdp143=False, require_duplicate_groups=False):
     """Generate the DBDP-114 star-schema export. Returns a summary dict.
 
     Called ONLY after the assertion block has passed. Writes atomically.
@@ -1608,6 +1695,13 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
             print(f"  [FATAL] consumption layer: {msg} (DBDP-121 c10762)")
         sys.exit(1)
 
+    # DBDP-152 validates both sides before any consumption publication.
+    try:
+        classify_additivity(fact_rows, require_all=require_duplicate_groups)
+    except ValueError as exc:
+        print(f"  [FATAL] {exc}")
+        sys.exit(1)
+
     # ── dim_budget_cycle — a VERBATIM manifest projection, nothing computed ─
     dim_cycle = []
     for fname in sorted({r["source_file"] for r in fact_rows}):
@@ -1688,9 +1782,10 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
 
     # ── the type contract (V5 / Amendment 114-C two-way closure) ────────────
     schema = {
-        "_schema": "odba/dbdp-114/consumption-contract/2",
+        "_schema": "odba/dbdp-114/consumption-contract/3",
         "_authority": "DBDP-114 c10575 + AR PASS c10618 + Codex c10628; "
-                      "DBDP-121 c10756 as revised by c10762 (agency_code re-key)",
+                      "DBDP-121 c10756 as revised by c10762 (agency_code re-key); "
+                      "DBDP-152 c11148 (FY26 source-proven non-additive groups)",
         "_grouping_rule": GROUPING_RULE_GUIDANCE,
         "_sentinels": {
             "dim_program_hierarchy.csv[level1_name,level2_name]": {
@@ -1726,6 +1821,7 @@ def build_consumption_set(df, manifest, coverage, out_dir=None,
                     "data_vintage": "Date", "data_lifecycle_stage": "Text",
                     "funding_fy": "Whole Number", "amount_musd": "Decimal Number",
                     "amount_basis": "Text", "funding_type": "Text",
+                    "is_additive": "Whole Number",
                 },
             },
             "dim_agency.csv": {
@@ -3870,7 +3966,8 @@ def main():
     print("-- DBDP-114 consumption layer -------------------------------------")
     summary = build_consumption_set(
         df, manifest_chk, coverage,
-        op5_status=op5_o1.statuses_from_rows(op5_companion))
+        op5_status=op5_o1.statuses_from_rows(op5_companion),
+        require_duplicate_groups=True)
     op5_o1.write_companion(OUTPUT_DIR / op5_o1.FILENAME, op5_companion)
     print(f"  {op5_o1.FILENAME:<24} : {len(op5_companion):,} rows")
     op32_path = OUTPUT_DIR / OP32_FILENAME
