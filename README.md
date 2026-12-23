@@ -245,3 +245,50 @@ compromise that predates lock generation.
 
 MIT
 
+
+### DBDP-152 — FY26 OP-5 additive totals
+
+The canonical wide Parquet remains raw evidence. The long fact keeps every
+original row, amount, record ID, submission, funding basis and agency code.
+Consumption-contract revision 3 appends `is_additive` (Whole Number:
+1=count, 0=trace only); it changes no existing amount or identifier.
+The six source-confirmed PB26 OP-5 groups are validated separately in the
+FY25 estimate and FY26 request lanes; a missing, new, moved or mismatched
+group member stops the build. Five groups count the detail; 012D Cyberspace
+Operations counts its CYBERCOM overview rather than its equal NONAGENCY
+detail. Twelve long observations are retained but excluded from reconciled
+totals. This is not a budget cut or a change to source attribution.
+
+For reconciled totals **replace prior guarded measures** on the new
+export; do not sum `amount_musd` directly across the raw rows. Set
+`is_additive` to Whole Number and use:
+
+```dax
+Amount $M (guarded) =
+IF (
+    HASONEVALUE ( fact_budget_long[budget_year] ) &&
+    HASONEVALUE ( fact_budget_long[amount_basis] ),
+    CALCULATE (
+        SUM ( fact_budget_long[amount_musd] ),
+        KEEPFILTERS ( fact_budget_long[is_additive] = 1 )
+    )
+)
+```
+
+A trace/detail table can show all rows with the flag; do not turn a
+non-additive observation into zero or silently remove it. The existing
+one-submission/one-basis rule still applies. For the six groups, raw vs
+reconciled difference is $2,881.582M in the BY26 FY25 estimate and $3,189.222M
+in the BY26 FY26 request. These are dataset reconciliation amounts, not
+department-level budget totals. BY27 and other exhibits are unchanged.
+
+The CLI `query.py` now provides `budget_additive` for reconciled
+aggregations (still scope them by submission/basis); the existing
+`budget` view and by-source/trace results retain raw source records.
+The FY27 workbook and Budget Explorer's individual request lookup do not
+aggregate these BY26 groups; the workbook remains unchanged.
+The revised schema and measures must be adopted by consumers before
+using this as a reconciled release. A Power BI refresh with old measures
+does not certify that adoption. The public release keeps the same nine
+artifact paths; the private AWS pin remains subject to the versioned seam
+and offline verification, with no deployment or live dashboard change.
