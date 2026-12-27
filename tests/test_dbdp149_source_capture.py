@@ -452,6 +452,33 @@ class CaptureFixture(unittest.TestCase):
         self.assertIn("different source set", err)
         self.assertEqual(self.roles_opened, [])
 
+    # --- DBDP-175: redirects are held to the plan URL rule before they are followed
+
+    def test_redirect_targets_are_checked_before_they_are_followed(self):
+        # Real transport against the loopback server. One_OP-5 moved within the
+        # allowed loopback host; Two points at a non-loopback http host
+        # (TEST-NET-1), which must be refused without a connection attempt.
+        Publisher.routes["/old/One_OP-5.json"] = (302, b"moved", {"Location": "/a/One_OP-5.json"})
+        Publisher.routes["/old/Two.xml"] = (302, b"moved", {"Location": "http://192.0.2.1/b/Two.xml"})
+        self.plan_doc["entries"][0]["url"] = self.base + "/old/One_OP-5.json"
+        self.plan_doc["entries"][1]["url"] = self.base + "/old/Two.xml"
+        self.plan = self.write_plan(self.plan_doc)
+        code, out, err = self.capture()
+        self.assertEqual(code, cap.EXIT_FAILED)
+        self.assertIn(f"CAPTURED {ONE_PATH} sha256 {ONE_SHA}", out)
+        self.assertIn(f"FAILED {TWO_PATH}: redirect refused before it was followed: "
+                      "source URL must be https: 'http://192.0.2.1/b/Two.xml'", out)
+        self.assertIn("1 capture(s) FAILED", err)
+        ledger = self.read_ledger()
+        (obs,) = ledger["observations"]
+        self.assertEqual((obs["path"], obs["sha256"]), (ONE_PATH, ONE_SHA))
+        self.assertEqual(obs["observed"]["requested_url"], self.base + "/old/One_OP-5.json")
+        self.assertEqual(obs["observed"]["final_url"], self.base + "/a/One_OP-5.json")
+        self.assertEqual(obs["observed"]["http_status"], 200)
+        self.assertEqual([f["path"] for f in ledger["failures"]], [TWO_PATH])
+        self.assertEqual([p.name for p in (self.stage / "objects").iterdir()], [ONE_SHA])
+        self.assertEqual(list((self.stage / "tmp").iterdir()), [])
+
 
 class PlanRules(unittest.TestCase):
     def setUp(self):
