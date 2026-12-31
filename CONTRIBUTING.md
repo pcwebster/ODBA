@@ -19,20 +19,22 @@ Verify the ignore patterns using synthetic paths only, from the repository
 root (none of these paths needs to exist):
 
 ```sh
-git check-ignore -v -- .env .env.local .aws/config nested/.aws/credentials sample.pem sample.key credentials nested/example.credentials terraform.tfstate terraform.tfstate.backup
+git check-ignore -v -n -- .env .env.local .aws/config nested/.aws/credentials sample.pem sample.key credentials nested/example.credentials terraform.tfstate terraform.tfstate.backup
 ```
 
-Every listed path must be ignored. Check that ordinary source and public
-documentation are not ignored. Do not create or test with actual credentials.
+Expect exactly ten output lines, each naming a matching ignore rule. A
+line with an empty rule (`::`) is a non-match and fails this check. Check
+that ordinary source and public documentation are not ignored. Do not
+create or test with actual credentials.
 
-## Use the GitHub noreply address for future commits
+## Use an approved noreply identity for future commits
 
-Each committer (including Peter's local checkout, Dot and Claude) must use
-the noreply email shown in the GitHub account's
-[email settings](https://github.com/settings/emails). On every new local
-checkout, including automation worktrees, set it **before making a commit**.
-Replace the placeholder with that account's exact GitHub-provided address;
-do not put a personal email in this file or use a made-up identity.
+Use a non-personal noreply address for every ODBA commit. Except for the
+approved Claude cloud treatment below, set the noreply email shown in the
+GitHub account's
+[email settings](https://github.com/settings/emails) **before making a
+commit**. Replace the placeholder with that account's exact GitHub-provided
+address; do not put a personal email in this file or use a made-up identity.
 
 ```sh
 git config --local user.email "<GitHub-provided noreply email>"
@@ -43,16 +45,22 @@ git var GIT_COMMITTER_IDENT
 The two identity checks must show a GitHub noreply address
 (`@users.noreply.github.com`). An environment override can supersede local
 configuration: stop if either identity differs. For a connector-based
-commit, verify that the connection uses noreply before publishing and
-confirm the resulting commit metadata. A GitHub web-generated merge can
-have GitHub's own platform committer identity; that is not a test of a
-local checkout.
+commit, verify the resulting author and committer metadata before
+publishing the commit on a branch.
+
+Under the recorded DBDP-165 owner decision, Claude's cloud sessions may
+use `noreply@anthropic.com` for both author and committer. The repository
+owner's current GitHub web-merge workflow counts when the web merge has a
+GitHub noreply author and GitHub's platform committer. A web merge does
+not test a local checkout; configure and check any future local checkout
+before its first commit.
 
 Once a normal new commit is made, verify its author and committer metadata
-on that exact SHA; record only PASS/FAIL and the commit SHA on DBDP-165.
-Do not paste a personal email or make a dummy public commit solely to
-test identity. A successful check for one committer is not a check for
-all three and no past commits should be rewritten.
+on that exact SHA using the applicable approved treatment; record only
+PASS/FAIL and the commit SHA on DBDP-165. Do not paste a personal email or
+make a dummy public commit solely to test identity. A successful check
+for one committer is not a check for all three and no past commits should
+be rewritten.
 
 ## Verify repository secret scanning
 
