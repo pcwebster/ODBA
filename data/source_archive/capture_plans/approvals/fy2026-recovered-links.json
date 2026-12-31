@@ -1,0 +1,43 @@
+{
+  "approved": [
+    {
+      "acquisition_sha256": "76c17738144714b5522159440d479118453836795e8dc8c6dfdf752ee176aa99",
+      "method": "operator-browser",
+      "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/O-1_Summary_(Part_1).json",
+      "sha256": "af29f675ef7d48836d3ba83c4b26c29b505bb4a7bb79670412db2c841cb76a4f",
+      "size_bytes": 49472
+    },
+    {
+      "acquisition_sha256": "a5681f6ceaffb6b35185a2f9e7d2872324dfa5ee785812a945bb12f8b2273828",
+      "method": "operator-browser",
+      "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OP-32A_Summary_(Part_1).json",
+      "sha256": "546e430b817a286314031c7dea3041163cb6a1f67125264bcfdec1d59f7498ec",
+      "size_bytes": 261602
+    },
+    {
+      "acquisition_sha256": "c4969ac460471a4559f1ddc4ce7c1f6b66c7210e703bd0cec59fa792f05cae26",
+      "method": "operator-browser",
+      "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/Overview_(Part_1).json",
+      "sha256": "32f85f5ab2d09059940867298610b79abf8017f27fd4d7c02f2e4f85af168125",
+      "size_bytes": 21312
+    },
+    {
+      "acquisition_sha256": "ab1e586a856baa7215e37985690d210486e7cf22fe93d160952721c3c896ee00",
+      "method": "operator-browser",
+      "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/SOCOM_OP-5.json",
+      "sha256": "b764d43f252c4bfd2c5bc8aa48742c497f0241cfaaa557e8c76a6eea58723a56",
+      "size_bytes": 5092881
+    },
+    {
+      "acquisition_sha256": "975b94f3b59edaade7eeb564eef72bea476505898fba4e1a824af525d206064c",
+      "method": "operator-browser",
+      "path": "FY2026/02_Procurement/PROC_DTRA_PB_2026.xml",
+      "sha256": "d77f1e298b8968720283970e7c25da5c7a465c92e7d5db8dbf46ca2aaf8b748a",
+      "size_bytes": 28304
+    }
+  ],
+  "basis": "Peter Webster approved these exact bytes (SHA-256, size and acquisition pin per row) on 2026-12-30 at 11:49 PM ET, in the DBDP-173 task thread, recorded on Jira DBDP-173 comment 11237. Captured by Peter in Microsoft Edge on 2026-12-30 and recorded with capture-manual at main b6798213e84accca47fde54cbe03bc099f49538f; byte check in DBDP-173 comment 11236.",
+  "plan_entries_sha256": "f6ecbf7db0cbea3b2080c105b6dd5d6f6742e5ecb35ddaf5ca571e3ce0c3a5e3",
+  "plan_id": "fy2026-recovered-links",
+  "schema_version": 2
+}
