@@ -39,3 +39,10 @@ desktop.ini
 # ── Secrets ────────────────────────────────────────────────────────────────────
 .env
 *.pem
+.env.*
+.aws/
+*.key
+credentials
+*.credentials
+*.tfstate
+*.tfstate.*
