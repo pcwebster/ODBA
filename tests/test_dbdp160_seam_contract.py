@@ -19,6 +19,12 @@ class SeamTests(unittest.TestCase):
         self.root.mkdir()
         inv = json.loads((REPO / seam.INVENTORY).read_bytes())
         registry = json.loads((REPO / seam.REGISTRY).read_bytes())
+        # This is the frozen v1 fixture, even after DBDP-173 lands. Only the
+        # reviewed additions are projected out of the fixture (not the actual
+        # verifier input); v1 preflight itself still rejects an augmented stage.
+        registry, _ = seam.rekey.split_registered(
+            registry, seam.rekey.expected_registrations())
+        self.assertEqual(len(registry), 188)
         for row in inv["files"]:
             path = row["path"]
             content = path.encode()

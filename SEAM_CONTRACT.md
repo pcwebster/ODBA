@@ -1,8 +1,11 @@
-# ODBA engine / AWS seam contract v1.0
+# ODBA engine / AWS seam contract v1.0 and v1.1
 
 DBDP-160: Peter approved the interface in Jira c11153; Claude agreed in
 c11143 and confirmed the generated-output correction in c11154. This is
 an offline, account-agnostic contract, not deployment authority.
+DBDP-179 adds an explicitly selected input-only v1.1 profile (Claude
+agreement c11263; Peter design approval c11264). The default and earlier
+v1 specifications remain strict.
 
 ## Release and inputs
 
@@ -39,7 +42,56 @@ checker. Pin the active registry bytes separately. The checker implements
 the initial, rekey-only compatibility case; later legitimate registry
 changes need new reviewed compatibility evidence rather than weakening
 this check or silently rewriting the historical inventory. DBDP-173's
-five recovered links are not part of this source gate.
+five recovered links are not part of the frozen v1 source gate.
+
+### Profile selection (DBDP-179)
+
+- **`frozen-175` (default, schema `odba/seam-contract/1`):** select
+  the pre-registration release, with the exact 188-entry registry,
+  175 required/physical files and its nine output fingerprints. Earlier
+  v1 spec and receipt formats are unchanged. An expanded registry or
+  extra source path fails this profile; it is not a fallback for v1.1.
+- **`fy26-recovered-180` (schema `odba/seam-contract/1.1`):** select
+  the reviewed registration release with the exact original 188-entry
+  projection plus the five recovered FY26 registration entries (193
+  total). One newly parsed SOCOM OP-5 receives the separate lineage
+  `FY2026_SOCOM_OP-5.json`. The four other additions are overlap-skipped.
+  All five physical paths are required, separately from the 176
+  parsed/control-only mappings. Exactly 180 physical files must match
+  their approved sizes and SHA-256. Both profiles reject the 13
+  registry-only aggregates outside the original archive if staged.
+
+Explicitly select the latter at pin time, after the reviewed registration
+commit is available (pinning it before that commit fails):
+
+```sh
+python tools/seam_contract.py pin --repo /path/to/odba-checkout \
+  --commit <full-registration-commit> --profile fy26-recovered-180 \
+  --spec /external/release-180.json
+```
+
+The augmented spec contains the selected profile, registry and staged
+counts, registration facts, plan-entry hash, exact approval-file hash,
+and the approved path/size/digest and acquisition pin for each addition.
+The contract uses the DBDP-154 rekey helper as the single definition of
+the approved registration and derives those facts from the staged
+inventory, plan and approval paths under the pinned release, not copies
+from the trusted verifier checkout. The historical inventory SHA-256 and
+projection cannot change. The existing approved registry-only aggregates
+stay unstaged; a missing overlap-skipped new source is a failure. The
+running engine cannot accept a third profile or extra output by inference.
+
+For DBDP-173, the regression harness that runs the **registration head**
+with only the original 175 inputs is distinct from a frozen v1 seam
+verification: compare all nine regenerated files to the pre-registration
+main `6d29c5e0207d4b78397696ecde0c48a6001406c8` pins (equivalent to
+`7d7f6a4` for these artifacts). First run the unmodified registration
+engine and registry, without the five files. Any delta stops for review;
+do not assume parity or weaken the v1 profile. The separate actual
+180-file replay on the reviewed registration commit must pass the
+augmented profile and independently reconcile the intended new records
+and unchanged original ones. The DBDP-179 synthetic fixture proves the
+shape of the compatibility gate, not the actual 180-file rebuild.
 
 AWS supplies local staging/output locations to its own wrapper. Extract
 sources to a dedicated directory and verify them against the independently
@@ -48,7 +100,9 @@ paths into the pinned checkout, with its tracked data and lock intact.
 Do not fetch sources or change the tree during ETL. A separately pinned
 DBDP-148 version-aware S3 receipt (see
 `data/source_archive/s3_receipts.schema.json`) provides transport evidence
-on the private side, not a substitute for file verification. The public
+on the private side, not a substitute for file verification. The separate
+version-aware receipts for the additional approved objects stay private.
+The public
 engine and verifier never need AWS access.
 
 ## Rebuild and receipt
@@ -82,10 +136,14 @@ in order, verifies the complete output set, bytes/hashes and consumption
 schema/CSV headers, rechecks unchanged inputs, then exclusively creates
 a PASS receipt outside the staging root. It records resolved package
 versions, reference runtime, lock/registry/inventory pins and output
-fingerprints. Failure leaves diagnostic logs and any partial artifacts
+fingerprints. For the augmented profile, the receipt additionally records
+the v1.1 schema, registration evidence/profile and verified staged count.
+Failure leaves diagnostic logs and any partial artifacts
 unpromoted; no PASS receipt. Use a new clean staging tree for another run.
 
-All nine **generated** files:
+Both profiles keep exactly the same nine **generated** paths (with pins
+from their respective selected commit). DBDP-172's proposed companion is
+a different seam review, not an extra output allowed here:
 
 - `output/fact_budget_line_items.parquet`
 - `output/ODBA_FY2027_Budget_Report.xlsx`

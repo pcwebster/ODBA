@@ -63,6 +63,7 @@ REGISTRATIONS = (
         "ticket": "DBDP-173",
         "plan": "fy2026_recovered_links.json",
         "approval": "approvals/fy2026-recovered-links.json",
+        "plan_entries_sha256": "f6ecbf7db0cbea3b2080c105b6dd5d6f6742e5ecb35ddaf5ca571e3ce0c3a5e3",
         "approval_sha256": "559bac919f1101f4a1bebc017702b812d6ea5f0fdbc84426c28abfb605e5afa4",
         # operator-attested-same-day download day, from the capture-manual
         # ledger Peter recorded (DBDP-173 c11236)
@@ -166,28 +167,49 @@ def legacy_projection(rekeyed):
     return out
 
 
-def expected_registrations(registrations=REGISTRATIONS, plans_dir=CAPTURE_PLANS,
-                           inventory_path=INVENTORY):
-    """{key: expected facts} for every approved registration, validated with
-    the reviewed capture tool's own plan and approval readers."""
+def registration_facts(registrations=REGISTRATIONS, plans_dir=CAPTURE_PLANS,
+                       inventory_path=INVENTORY, *, inventory_sha256=None,
+                       plan_path=None, approval_path=None):
+    """Return expected registry facts and approval evidence for the exact
+    approved registrations. The seam verifier always supplies the staged
+    paths and independent inventory pin, rather than these local CLI defaults.
+    """
+    # source_capture also supports standalone use and imports its sibling
+    # tools by their top-level names; resolve only from the trusted tool dir.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import source_capture as cap
-    pin = (Path(inventory_path).parent / "inventory.sha256").read_text(
-        encoding="utf-8").split()[0]
+    try:
+        import source_capture as cap
+    finally:
+        sys.path.pop(0)
+    if (plan_path is not None or approval_path is not None) and len(registrations) != 1:
+        raise ValueError("explicit plan and approval paths require one registration")
+    pin = inventory_sha256
+    if pin is None:
+        pin = (Path(inventory_path).parent / "inventory.sha256").read_text(
+            encoding="utf-8").split()[0]
     baseline = cap.load_inventory(Path(inventory_path), pin)
-    out = {}
+    out, evidence = {}, []
     for reg in registrations:
-        plan_path = Path(plans_dir) / reg["plan"]
-        approval_path = Path(plans_dir) / reg["approval"]
-        plan_sha, plan_id, entries = cap.load_plan(plan_path, baseline)
-        approval_sha, rows = cap.read_approval(approval_path, plan_id, plan_sha, entries)
+        plan = Path(plan_path) if plan_path is not None else Path(plans_dir) / reg["plan"]
+        approval = (Path(approval_path) if approval_path is not None
+                    else Path(plans_dir) / reg["approval"])
+        plan_sha, plan_id, entries = cap.load_plan(plan, baseline)
+        if plan_sha != reg["plan_entries_sha256"]:
+            raise ValueError(f"{reg['ticket']}: plan entries SHA-256 is not the pinned value")
+        approval_sha, rows = cap.read_approval(approval, plan_id, plan_sha, entries)
         if approval_sha != reg["approval_sha256"]:
             raise ValueError(f"{reg['ticket']}: approval {reg['approval']} sha256 "
                              f"{approval_sha} is not the pinned {reg['approval_sha256']}")
         urls = {e["path"]: (e["url"], e["budget_year"]) for e in entries}
-        if set(reg["ingest_status"]) != set(rows):
-            raise ValueError(f"{reg['ticket']}: ingest decisions do not cover "
-                             f"exactly the approved paths")
+        if set(reg["ingest_status"]) != set(rows) or set(rows) != set(urls):
+            raise ValueError(f"{reg['ticket']}: decisions do not cover exactly the approved plan paths")
+        if any(row["method"] != "operator-browser" or not row["acquisition_sha256"]
+               for row in rows.values()):
+            raise ValueError("an operator-attested acquisition pin is required for every addition")
+        evidence.append({"ticket": reg["ticket"], "plan": reg["plan"],
+                         "approval": reg["approval"], "plan_id": plan_id,
+                         "plan_entries_sha256": plan_sha, "approval_sha256": approval_sha,
+                         "approved_acquisitions": rows})
         for path, row in sorted(rows.items()):
             url, year = urls[path]
             key = manifest_key(year, path)
@@ -201,7 +223,14 @@ def expected_registrations(registrations=REGISTRATIONS, plans_dir=CAPTURE_PLANS,
                 "source_file": reg.get("source_file", {}).get(path, posixpath.basename(path)),
                 "source_url": url, "size_bytes": row["size_bytes"],
             }
-    return out
+    return out, evidence
+
+
+def expected_registrations(registrations=REGISTRATIONS, plans_dir=CAPTURE_PLANS,
+                           inventory_path=INVENTORY, **kwargs):
+    """Shared registration projection used by DBDP-173 and the seam."""
+    expected, _ = registration_facts(registrations, plans_dir, inventory_path, **kwargs)
+    return expected
 
 
 def split_registered(doc, expected):
@@ -234,25 +263,30 @@ def check_registrations(added, expected, base):
             problems.append(f"{key}: source_file {entry.get('source_file')!r} is "
                             f"already a step-1 lineage name")
         if entry.get("path", "").casefold() in paths:
-            problems.append(f"{key}: path collides with a step-1 entry")
+            problems.append(f"{key}: path collides with another registry entry")
+        names.add(entry.get("source_file"))
+        paths.add(entry.get("path", "").casefold())
     return problems
 
 
-def check(manifest_path=MANIFEST, inventory_path=INVENTORY, registrations=None):
-    """Problems with the committed re-key; an empty list means it is exact.
+def check(manifest_path=MANIFEST, inventory_path=INVENTORY, registrations=None,
+          *, plans_dir=CAPTURE_PLANS, **kwargs):
+    """Empty list means exact canonical re-key; strict v1 by default.
+    An explicit registration selection validates only the approved additions.
+    """
+    expected = (expected_registrations(registrations, plans_dir, inventory_path, **kwargs)
+                if registrations else {})
+    return check_projection(manifest_path, inventory_path, expected)
 
-    With no ``registrations`` this is the step-1 rule: every entry must be the
-    re-key of the reviewed registry. With registrations (DBDP-173), the
-    approved additions are checked against their approvals and everything
-    else must still pass the step-1 rule unchanged."""
+
+def check_projection(manifest_path, inventory_path, expected):
+    """Shared pure check with already validated expected registration facts."""
     raw = Path(manifest_path).read_bytes().replace(b"\r\n", b"\n")
     doc = json.loads(raw)
     _, inv = inventory_paths(inventory_path)
     problems = []
-    base = doc
-    if registrations:
-        expected = expected_registrations(registrations, inventory_path=inventory_path)
-        base, added = split_registered(doc, expected)
+    base, added = split_registered(doc, expected)
+    if expected:
         problems += check_registrations(added, expected, base)
     legacy = legacy_projection(base)
     legacy_sha = hashlib.sha256(dump(legacy)).hexdigest()
@@ -281,6 +315,8 @@ def main(argv=None):
                     help="verify the committed manifest is an exact re-key")
     args = ap.parse_args(argv)
     if args.check:
+        # DBDP-173: the committed registry is the step-1 re-key plus the
+        # approved registrations, so the CLI checks both.
         problems = check(registrations=REGISTRATIONS)
         for p in problems:
             print(f"[FAIL] {p}")
