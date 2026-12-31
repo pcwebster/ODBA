@@ -3,7 +3,7 @@ from collections import defaultdict
 import hashlib
 import re
 import subprocess
-import xml.etree.ElementTree as ET
+import defusedxml.ElementTree as ET
 
 NS = "{http://www.w3.org/1999/xhtml}"
 COLUMN_RIGHTS = (395, 462, 520, 583, 650, 710, 771)
