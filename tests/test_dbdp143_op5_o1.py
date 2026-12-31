@@ -106,7 +106,9 @@ class EnrichmentTests(unittest.TestCase):
         self.assertEqual(self.summary["counts"], {
             # DBDP-153 (Peter c11149): the 20 file-level records are no
             # longer typed OP-5, so none is not_applicable (Dot c11145: 524).
-            (2026, "matched"): 263, (2026, "unspecified"): 1,
+            # DBDP-173: the eight FY26 SOCOM lines have no crosswalk rule
+            # yet, so they are unspecified (no_rule), never inferred.
+            (2026, "matched"): 263, (2026, "unspecified"): 1 + 8,
             (2027, "matched"): 254, (2027, "unspecified"): 6})
         self.assertEqual((self.summary["groups_matched"], self.summary["groups"]),
                          (92, 94))
@@ -201,7 +203,12 @@ class EnrichmentTests(unittest.TestCase):
                           "2025=fy25_workbook_total:miss"})
         sisc = [r for r in unspec if r["source_file"] == "FY2026_SISC_OP-5.json"]
         self.assertEqual([r["o1_match_reason"] for r in sisc], ["no_amount_to_verify"])
-        self.assertEqual(len(unspec), 7)
+        # DBDP-173: the registered FY26 SOCOM OP-5 adds eight no_rule rows
+        socom = [r for r in unspec if r["source_file"] == "FY2026_SOCOM_OP-5.json"]
+        self.assertEqual(len(socom), 8)
+        self.assertEqual({(r["budget_year"], r["o1_match_reason"]) for r in socom},
+                         {(2026, "no_rule")})
+        self.assertEqual(len(unspec), 7 + 8)
         for r in unspec:
             f = self.fact(r["record_id"])
             self.assertEqual(tuple(f[c] for c in op5_o1.STRUCTURE_COLUMNS),
@@ -237,7 +244,7 @@ class EnrichmentTests(unittest.TestCase):
         # the metadata_record branch stays as a guard and now matches none.
         meta = [r for r in self.companion if r["o1_match_status"] == "not_applicable"]
         self.assertEqual(meta, [])
-        self.assertEqual(len(self.companion), 524)
+        self.assertEqual(len(self.companion), 524 + 8)   # DBDP-173 FY26 SOCOM
 
     def test_no_amount_copied_and_nothing_else_changed(self):
         self.assertEqual(list(self.filled.columns), list(self.base.columns))
@@ -317,7 +324,7 @@ class PublishedSurfaceTests(unittest.TestCase):
                     if op5_o1.UNSPECIFIED_LABEL in (h["level1_name"], h["level2_name"])}
         unspec = {rid for rid, s in status.items() if s == "unspecified"}
         self.assertEqual(sentinel, unspec)
-        self.assertEqual(len(sentinel), 7)
+        self.assertEqual(len(sentinel), 7 + 8)   # DBDP-173 FY26 SOCOM (no_rule)
         for h in hier:
             if h["record_id"] in sentinel:
                 self.assertEqual((h["level1_code"], h["level2_code"],

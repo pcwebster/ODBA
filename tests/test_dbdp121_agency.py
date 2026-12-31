@@ -57,7 +57,7 @@ PIN_RAW_OSD_OSW = {("2026", "request"): (169, Decimal("10737.645000")),
 PIN_CODE_OSD = {("2026", "request"): (169, Decimal("10737.645000")),
                 ("2027", "estimate"): (199, Decimal("13622.212000"))}
 FORBIDDEN_COMBINED = ("24152.221", "24,152.221", "24359.857", "24,359.857")
-FACT_ROWS_AT_BASE = 4385
+FACT_ROWS_AT_BASE = 4385 + 8   # DBDP-173: eight FY26 SOCOM request rows
 
 
 def load_map():
