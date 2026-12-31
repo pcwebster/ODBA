@@ -2416,7 +2416,7 @@ def _walk_json_grids(node, ctx, seen_codes, raw_rows, depth=0, targets=None):
             _walk_json_grids(v, new_ctx, seen_codes, raw_rows, depth + 1, targets)
 
 
-def parse_json_exhibit(filepath):
+def parse_json_exhibit(filepath, source_file=None):
     """
     Parse an O&M / DWCF / DHP JSON file at the line-item level.
 
@@ -2431,8 +2431,16 @@ def parse_json_exhibit(filepath):
 
     Falls back to parse_json_metadata() for files with no Grid data
     (e.g., OP-8 civilian personnel, PB-* exhibits, DWCF J-Books).
+
+    DBDP-173: `source_file` is the file's registered record-lineage name. It
+    names the records (source_file, record_id, the collision discriminator),
+    so a file that shares its on-disk basename with another submission's
+    file (FY26 and FY27 SOCOM_OP-5.json) keeps its own lineage. Everything
+    read FROM the file (acronym, target grids, aggregate skip) still goes by
+    the on-disk name. Omitted, it is the on-disk name, as before.
     """
     fname = Path(filepath).name
+    lineage = source_file or fname
     fpath = str(filepath).replace("\\", "/")
 
     # Skip aggregate/summary volume files
@@ -2481,7 +2489,7 @@ def parse_json_exhibit(filepath):
 
     # No grid data found — fall back to metadata-level record
     if not raw_rows:
-        return parse_json_metadata(filepath)
+        return parse_json_metadata(filepath, source_file=lineage)
 
     # ── Deduplication ─────────────────────────────────────────────────────────
     # Each JSON file may contain two overlapping views of the same SAG data:
@@ -2559,9 +2567,9 @@ def parse_json_exhibit(filepath):
             # enumerate index removed (row_code present on 100% of filtered
             # rows at base; a future empty row_code duplicates the key and
             # trips the collision hard-fail)
-            "record_id"                  : make_content_id(fname, row["row_code"]),
+            "record_id"                  : make_content_id(lineage, row["row_code"]),
             "_disc_family"               : "OP-5",
-            "_disc_key"                  : (norm_key(fname), norm_key(row["row_code"])),
+            "_disc_key"                  : (norm_key(lineage), norm_key(row["row_code"])),
             "budget_year"                : budget_year,
             "budget_cycle"               : budget_cycle,
             "submission_date"            : submission_date,
@@ -2571,7 +2579,7 @@ def parse_json_exhibit(filepath):
             "appropriation_name"         : agency_name,
             "appropriation_type"         : approp_type,
             "exhibit_type"               : exhibit_type,
-            "source_file"                : fname,
+            "source_file"                : lineage,
             "file_format"                : "JSON",
             "line_item_number"           : "",
             "_op32_line_code"            : row["line_no"] if row["grid_code"] == "OP32AGrid" else "",
@@ -2599,14 +2607,16 @@ def parse_json_exhibit(filepath):
     return records
 
 
-def parse_json_metadata(filepath):
+def parse_json_metadata(filepath, source_file=None):
     """
     Metadata-level fallback parser for JSON files with no Grid structure
     (OP-8 civilian personnel, PB-* exhibits, DWCF J-Books, etc.).
-    Produces one summary record per file.
+    Produces one summary record per file. `source_file` is the registered
+    lineage name, as in parse_json_exhibit (DBDP-173).
     """
     records = []
     fname = Path(filepath).name
+    lineage = source_file or fname
     fpath = str(filepath).replace("\\", "/")
 
     if fname in JSON_AGGREGATE_FILES:
@@ -2642,7 +2652,7 @@ def parse_json_metadata(filepath):
 
     r = blank_record()
     r.update({
-        "record_id"              : make_id(fname, name, 0),
+        "record_id"              : make_id(lineage, name, 0),
         "budget_year"            : 2027.0,
         "budget_cycle"           : meta.get("BudgetCycle", ""),
         "submission_date"        : meta.get("SubmissionDate", ""),
@@ -2652,7 +2662,7 @@ def parse_json_metadata(filepath):
         "appropriation_name"     : meta.get("ServiceAgencyName", ""),
         "appropriation_type"     : approp_type,
         "exhibit_type"           : exhibit_type,
-        "source_file"            : fname,
+        "source_file"            : lineage,
         "file_format"            : "JSON",
         "line_item_title"        : name,
         "description"            : desc,
@@ -3532,7 +3542,8 @@ def main():
         entry = verify_file_integrity(fp, manifest)
         note_consuming_read(fp, "parse")
         try:
-            recs = parse_json_exhibit(fp)
+            # DBDP-173: records carry the registered lineage name
+            recs = parse_json_exhibit(fp, source_file=entry["source_file"])
             lineage_fails += check_record_lineage(recs, entry, fp)
             all_records.extend(recs)
             mode = "grid" if any(

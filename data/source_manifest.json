@@ -396,6 +396,28 @@
     "source_file": "MISO_OP-5.json",
     "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/MISO_OP-5.json"
   },
+  "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/O-1_Summary_(Part_1).json": {
+    "acquisition_date": "2026-12-30",
+    "budget_year": 2026,
+    "ingest_status": "overlap-skipped",
+    "lifecycle_stage": "Budget Request",
+    "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/O-1_Summary_(Part_1).json",
+    "provenance_note": "recovered FY26 link (DBDP-149/155/173): 404 on 2026-07-15, live again at the 2026-07-29 recheck; downloaded by Peter Webster in Edge on 2026-12-30 and recorded with tools/source_capture.py capture-manual (operator-attested-same-day, mark-of-the-web matches); exact bytes approved in data/source_archive/capture_plans/approvals/fy2026-recovered-links.json (DBDP-173 c11237, PR #53) and archived with an exact-version read-back, 5/5 (DBDP-173 c11245); acquisition_date is the operator-attested download day; 49472 bytes; overlap-skipped: an O-1 summary of the volume's lines, which are parsed from the agency OP-5 files; skipped like its FY27 counterpart O-1_Summary.json to avoid double counting",
+    "sha256": "af29f675ef7d48836d3ba83c4b26c29b505bb4a7bb79670412db2c841cb76a4f",
+    "source_file": "O-1_Summary_(Part_1).json",
+    "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/O-1_Summary_(Part_1).json"
+  },
+  "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OP-32A_Summary_(Part_1).json": {
+    "acquisition_date": "2026-12-30",
+    "budget_year": 2026,
+    "ingest_status": "overlap-skipped",
+    "lifecycle_stage": "Budget Request",
+    "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OP-32A_Summary_(Part_1).json",
+    "provenance_note": "recovered FY26 link (DBDP-149/155/173): 404 on 2026-07-15, live again at the 2026-07-29 recheck; downloaded by Peter Webster in Edge on 2026-12-30 and recorded with tools/source_capture.py capture-manual (operator-attested-same-day, mark-of-the-web matches); exact bytes approved in data/source_archive/capture_plans/approvals/fy2026-recovered-links.json (DBDP-173 c11237, PR #53) and archived with an exact-version read-back, 5/5 (DBDP-173 c11245); acquisition_date is the operator-attested download day; 261602 bytes; overlap-skipped: an OP-32A summary across agencies; skipped like its FY27 counterpart OP-32A_Summary.json to avoid double counting",
+    "sha256": "546e430b817a286314031c7dea3041163cb6a1f67125264bcfdec1d59f7498ec",
+    "source_file": "OP-32A_Summary_(Part_1).json",
+    "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OP-32A_Summary_(Part_1).json"
+  },
   "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OSD_Cyber_OP-5.json": {
     "acquisition_date": "2026-07-15",
     "budget_year": 2026,
@@ -417,6 +439,28 @@
     "sha256": "957ac993eb5de5f5e43886abd0648450f39607ad5eee6d539161b0dfb25ee556",
     "source_file": "OSD_OP-5.json",
     "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/OSD_OP-5.json"
+  },
+  "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/Overview_(Part_1).json": {
+    "acquisition_date": "2026-12-30",
+    "budget_year": 2026,
+    "ingest_status": "overlap-skipped",
+    "lifecycle_stage": "Budget Request",
+    "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/Overview_(Part_1).json",
+    "provenance_note": "recovered FY26 link (DBDP-149/155/173): 404 on 2026-07-15, live again at the 2026-07-29 recheck; downloaded by Peter Webster in Edge on 2026-12-30 and recorded with tools/source_capture.py capture-manual (operator-attested-same-day, mark-of-the-web matches); exact bytes approved in data/source_archive/capture_plans/approvals/fy2026-recovered-links.json (DBDP-173 c11237, PR #53) and archived with an exact-version read-back, 5/5 (DBDP-173 c11245); acquisition_date is the operator-attested download day; 21312 bytes; overlap-skipped: the volume overview exhibit; skipped like its FY27 counterpart Overview_Exhibit.json to avoid double counting",
+    "sha256": "32f85f5ab2d09059940867298610b79abf8017f27fd4d7c02f2e4f85af168125",
+    "source_file": "Overview_(Part_1).json",
+    "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/Overview_(Part_1).json"
+  },
+  "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/SOCOM_OP-5.json": {
+    "acquisition_date": "2026-12-30",
+    "budget_year": 2026,
+    "ingest_status": "parsed",
+    "lifecycle_stage": "Budget Request",
+    "path": "FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/SOCOM_OP-5.json",
+    "provenance_note": "recovered FY26 link (DBDP-149/155/173): 404 on 2026-07-15, live again at the 2026-07-29 recheck; downloaded by Peter Webster in Edge on 2026-12-30 and recorded with tools/source_capture.py capture-manual (operator-attested-same-day, mark-of-the-web matches); exact bytes approved in data/source_archive/capture_plans/approvals/fy2026-recovered-links.json (DBDP-173 c11237, PR #53) and archived with an exact-version read-back, 5/5 (DBDP-173 c11245); acquisition_date is the operator-attested download day; 5092881 bytes; parsed: SOCOM's own FY26 OP-5; registered under the lineage name FY2026_SOCOM_OP-5.json because the FY27 entry owns SOCOM_OP-5.json",
+    "sha256": "b764d43f252c4bfd2c5bc8aa48742c497f0241cfaaa557e8c76a6eea58723a56",
+    "source_file": "FY2026_SOCOM_OP-5.json",
+    "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/SOCOM_OP-5.json"
   },
   "2026:FY2026/01_Operation_and_Maintenance/O_M_VOL_1_PART_1/Summary_by_Agency_(Part_1).json": {
     "acquisition_date": "2026-07-15",
@@ -780,6 +824,17 @@
     "sha256": "ba47887c6d48c2aa5e205981fd81cc3e92e41a4c21ab662a82a46c578687c525",
     "source_file": "PROC_DPAP_PB_2026.xml",
     "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/02_Procurement/PROC_DPAP_PB_2026.xml"
+  },
+  "2026:FY2026/02_Procurement/PROC_DTRA_PB_2026.xml": {
+    "acquisition_date": "2026-12-30",
+    "budget_year": 2026,
+    "ingest_status": "overlap-skipped",
+    "lifecycle_stage": "Budget Request",
+    "path": "FY2026/02_Procurement/PROC_DTRA_PB_2026.xml",
+    "provenance_note": "recovered FY26 link (DBDP-149/155/173): 404 on 2026-07-15, live again at the 2026-07-29 recheck; downloaded by Peter Webster in Edge on 2026-12-30 and recorded with tools/source_capture.py capture-manual (operator-attested-same-day, mark-of-the-web matches); exact bytes approved in data/source_archive/capture_plans/approvals/fy2026-recovered-links.json (DBDP-173 c11237, PR #53) and archived with an exact-version read-back, 5/5 (DBDP-173 c11245); acquisition_date is the operator-attested download day; 28304 bytes; overlap-skipped: DTRA's FY26 P-1 lines are already parsed from FY2026/02_Procurement/PB_2026_PDW_VOL_1.xml under its DTRA allowlist, so this book is skipped to avoid double counting",
+    "sha256": "d77f1e298b8968720283970e7c25da5c7a465c92e7d5db8dbf46ca2aaf8b748a",
+    "source_file": "PROC_DTRA_PB_2026.xml",
+    "source_url": "https://comptroller.war.gov/Portals/45/Documents/defbudget/FY2026/budget_justification/pdfs/02_Procurement/PROC_DTRA_PB_2026.xml"
   },
   "2026:FY2026/02_Procurement/PROC_MDA_VOL2B_PB_2026.xml": {
     "acquisition_date": "2026-07-15",

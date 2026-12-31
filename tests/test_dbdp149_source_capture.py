@@ -503,8 +503,13 @@ class PlanRules(unittest.TestCase):
         self.assertEqual({e["url"] for e in entries}, recovered)
         self.assertTrue(all(e["url_basis"] == "advertised" for e in entries))
         manifest = json.loads((REPO / "data/source_manifest.json").read_text(encoding="utf-8"))
-        registered_urls = {v.get("source_url") for v in manifest.values()}
-        self.assertFalse(recovered & registered_urls)
+        # DBDP-173 registered these five, each under its own plan path and
+        # URL; no other registry entry carries one of their URLs.
+        by_url = {}
+        for v in manifest.values():
+            if v.get("source_url") in recovered:
+                by_url.setdefault(v["source_url"], []).append(v["path"])
+        self.assertEqual(by_url, {e["url"]: [e["path"]] for e in entries})
         self.assertFalse({e["path"] for e in entries} & set(self.baseline))
 
     def test_refuses_baseline_paths_unsafe_paths_and_bad_urls(self):
