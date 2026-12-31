@@ -27,8 +27,11 @@ def main():
     unique(g,lambda r:(r['funding_fy'],r['military_department'],r['dollar_basis']))
     q=a.odba/'output'; c=q/'consumption'
     par=q/'fact_budget_line_items.parquet'
-    fields='record_id,budget_year,service_agency_acronym,service_agency_name,exhibit_type,source_file,line_item_number,line_item_title,program_element,appropriation_code,appropriation_name,description,justification'
-    res=duckdb.connect().execute(f'SELECT {fields} FROM read_parquet(?)',[str(par)])
+    res=duckdb.connect().execute(
+        'SELECT record_id,budget_year,service_agency_acronym,service_agency_name,'
+        'exhibit_type,source_file,line_item_number,line_item_title,program_element,'
+        'appropriation_code,appropriation_name,description,justification FROM read_parquet(?)',
+        [str(par)])
     cols=[d[0] for d in res.description]
     lookup=unique([dict(zip(cols,r)) for r in res.fetchall()],lambda r:r['record_id'])
     cycle=unique(read(c/'dim_budget_cycle.csv'),lambda r:(int(r['budget_year']),r['source_file']))

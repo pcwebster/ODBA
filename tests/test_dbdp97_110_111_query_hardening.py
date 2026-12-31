@@ -1,4 +1,4 @@
-"""DBDP-97 / DBDP-110 / DBDP-111: query-layer hardening regression tests.
+"""DBDP-97 / DBDP-110 / DBDP-111 / DBDP-174: query-layer hardening regression tests.
 
 DBDP-110: query_budget.run_queries() builds report_slice with bound
 parameters, so a parquet path or data_vintage holding a single quote is
@@ -7,6 +7,8 @@ DBDP-111: query.connect() hands the parquet path to DuckDB as a value and
 'budget' stays a read-only view.
 DBDP-97: query.py --csv neutralizes leading formula characters in text
 cells only; numbers and the console renderer are unchanged.
+
+DBDP-174: fixed SQL summary/preview fields and validated, quoted FYDP identifiers.
 
 Fixtures are written to a temp dir, never to output/.
 """
@@ -17,6 +19,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from decimal import Decimal
 from pathlib import Path
 
@@ -94,6 +97,54 @@ class QueryHardeningTest(unittest.TestCase):
         self.assertEqual(summary["vintage"], quoted_vintage)
         self.assertEqual(len(sheets["All Records"]), len(base_sheets["All Records"]))
         self.assertGreater(len(sheets["All Records"]), 0)
+
+    # ── DBDP-174 ──────────────────────────────────────────────────────────
+    def test_run_summary_literal_blank_columns_match_schema_constant(self):
+        import query_budget as qb
+        _, summary = self._quiet(qb.run_queries, PARQUET)[0]
+        self.assertEqual(list(summary["missing"].columns),
+                         ["Exhibit Type", "Records"] +
+                         [f"{c} blank" for c in qb.RUN_SUMMARY_KEY_FIELDS])
+
+    def test_fydp_rejects_invalid_column_before_any_execute(self):
+        import query_budget as qb
+        for invalid in ("cost_fy2027) --", 'cost_fy2027"', "cost_fy2027 ",
+                        "cost_fy20270", "cost_fy２０２７", "2027",
+                        "source_file", None):
+            with self.subTest(identifier=invalid):
+                con = Mock()
+                # A bad name in the configured list is not an allowed name.
+                with patch.object(qb, "ABSOLUTE_COST_COLUMNS",
+                                  ["cost_fy2027", invalid]):
+                    with self.assertRaisesRegex(ValueError,
+                                                "Invalid FYDP column identifier"):
+                        qb.fydp_trend_queries(con)
+                con.execute.assert_not_called()
+
+    def test_fydp_quotes_names_and_preserves_dynamic_year_window(self):
+        import query_budget as qb
+        self.assertEqual(qb._quote_fydp_identifier("cost_fy2032"), '"cost_fy2032"')
+        with duckdb.connect() as con:
+            con.execute("""
+                CREATE TABLE report_slice (appropriation_type VARCHAR,
+                    appropriation_code VARCHAR, cost_fy2027 DOUBLE,
+                    cost_fy2032 DOUBLE)
+            """)
+            con.execute("INSERT INTO report_slice VALUES ('O&M', '0001D', 1, 2),"
+                        " ('O&M', '0001D', 0, NULL), ('DWCF', '0002D', NULL, NULL)")
+            # Demonstrate the grammar is not restricted to today's year list.
+            with patch.object(qb, "ABSOLUTE_COST_COLUMNS",
+                              ["cost_fy2032", "cost_fy2027"]):
+                result = qb.fydp_trend_queries(con)
+            self.assertEqual(result["years"], [(2027, "FY2027 ($M)"),
+                                               (2032, "FY2032 ($M)")])
+            amounts = result["amounts"].set_index("Appropriation Type")
+            records = result["records"].set_index("Appropriation Type")
+            self.assertEqual(amounts.loc["O&M", "FY2027 ($M)"], 1.0)
+            self.assertEqual(amounts.loc["O&M", "FY2032 ($M)"], 2.0)
+            self.assertIsNone(amounts.loc["DWCF", "FY2032 ($M)"])
+            self.assertEqual(records.loc["O&M", "FY2027"], 2)
+            self.assertEqual(records.loc["O&M", "FY2032"], 1)
 
     # ── DBDP-97 ───────────────────────────────────────────────────────────
     COLS = ["line_item_title", "cost_fy2027", "source_file", "data_lifecycle_stage"]
