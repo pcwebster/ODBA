@@ -275,7 +275,30 @@ class ManualFixture(ManualHelpers):
         self.assertEqual(cap.mark_of_web_result(edge_zone_identifier(ONE_URL.replace("/a/", "/a\x00/")), ONE_URL),
                          "differs")
         self.assertEqual(cap.mark_of_web_result(edge_zone_identifier(ONE_URL + "\x00.exe"), ONE_URL), "differs")
-        self.assertEqual(cap.mark_of_web_result("[ZoneTransfer]\r\nHostUrl=\x00", ONE_URL), "absent")
+        # A truly missing or empty HostUrl is still absent.
+        self.assertEqual(cap.mark_of_web_result("[ZoneTransfer]\r\nHostUrl=\r\n", ONE_URL), "absent")
+        self.assertEqual(cap.mark_of_web_result("[ZoneTransfer]\r\nZoneId=3\r\n", ONE_URL), "absent")
+
+    def test_malformed_nul_host_url_is_held_through_the_cli(self):
+        # DBDP-178 review c8244276717: a present HostUrl that is only a NUL, or that
+        # starts with one, must stay held, not become absent or match.
+        self.write_v1_ledger_with_failures()
+        cases = [("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=\x00", "only a NUL"),
+                 (edge_zone_identifier("\x00" + ONE_URL), "leading NUL before the plan URL")]
+        for n, (stream, label) in enumerate(cases):
+            with self.subTest(label):
+                self.motw = stream
+                name = "One_OP-5.json" if n == 0 else f"One_OP-5 ({n}).json"
+                code, out, err = self.manual(self.save(name, ONE))
+                self.assertEqual(code, cap.EXIT_REVIEW, out + err)
+                self.assertIn(f"HELD mark-of-web differs {ONE_PATH}", out)
+                ledger = self.read_ledger()
+                self.assertEqual(ledger["observations"], [])
+                self.assertEqual(len(ledger["held"]), n + 1)
+                self.assertEqual(self.staged(), [])
+        code, out, _ = self.propose()
+        self.assertEqual(code, cap.EXIT_REVIEW)
+        self.assertIn(f"LEFT OUT {ONE_PATH}: never captured", out)
 
     # --- 6: refusals: exit 1, nothing staged, ledger untouched --------------
 
