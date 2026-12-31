@@ -358,10 +358,57 @@ def write_ledger(path, ledger):
     os.replace(tmp, path)
 
 
-def http_fetch(url, sink):
-    """GET url, stream the body to sink(chunk). Returns observed facts only."""
+class CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """DBDP-175: hold every redirect target to check_url before it is requested.
+
+    urllib resolves the Location header against the current URL and then asks
+    this handler for the next request. A target check_url refuses raises here,
+    so no request is sent to it and the redirect response's body is not read.
+    """
+
+    def __init__(self, allow_loopback_http=False):
+        self.allow_loopback_http = allow_loopback_http
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            check_url(newurl, self.allow_loopback_http)
+        except ValueError as exc:
+            fp.close()
+            raise ValueError(f"redirect refused before it was followed: {exc}") from None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def capture_opener(allow_loopback_http=False, transports=None):
+    """Opener for capture: https only, plus plain http when the loopback fixture asks.
+
+    No file, ftp or data handler is installed, so those schemes cannot be
+    opened at all, and CheckedRedirects applies check_url to each redirect.
+    Proxy settings from the environment are honoured as before. ``transports``
+    lets the offline tests stand in for the network.
+    """
+    if transports is None:
+        transports = [urllib.request.HTTPSHandler()]
+        if allow_loopback_http:
+            transports.append(urllib.request.HTTPHandler())
+    opener = urllib.request.OpenerDirector()
+    for handler in (urllib.request.ProxyHandler(), *transports, CheckedRedirects(allow_loopback_http),
+                    urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor(),
+                    urllib.request.UnknownHandler()):
+        opener.add_handler(handler)
+    return opener
+
+
+def http_fetch(url, sink, allow_loopback_http=False, opener=None):
+    """GET url, stream the body to sink(chunk). Returns observed facts only.
+
+    The requested URL and every redirect target pass check_url before a
+    request is sent to them (DBDP-175).
+    """
+    check_url(url, allow_loopback_http)
+    if opener is None:
+        opener = capture_opener(allow_loopback_http)
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "odba-source-capture/1"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
         status = response.status
         headers = {name: response.headers.get(name) for name in KEPT_HEADERS}
         final_url = response.geturl()
@@ -427,9 +474,13 @@ def capture_one(entry, stage, fetch, allow_loopback_http):
             tmp.unlink()
 
 
-def capture(entries, stage, ledger, fetch=http_fetch, now=utc_now, allow_loopback_http=False,
+def capture(entries, stage, ledger, fetch=None, now=utc_now, allow_loopback_http=False,
             report=print, save=None):
     """Capture every plan entry. Returns (failed_count, changed_count)."""
+    if fetch is None:
+        def fetch(url, sink):
+            # Redirect targets get the same loopback rule as the plan URLs.
+            return http_fetch(url, sink, allow_loopback_http)
     for sub in ("objects", "tmp"):
         (stage / sub).mkdir(parents=True, exist_ok=True)
     failed = changed = 0

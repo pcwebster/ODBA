@@ -31,6 +31,7 @@ MODULES = (
     "test_dbdp160_seam_contract.py",
     "test_dbdp167_windows_replay.py",
     "test_dbdp168_workbook_line_endings.py",
+    "test_dbdp175_capture_redirects.py",
     "test_dbdp166_pr_checks.py",
 )
 COVERAGE = "tests/test_coverage_bypass_regressions.py"

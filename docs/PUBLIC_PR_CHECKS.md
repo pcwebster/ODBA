@@ -69,3 +69,18 @@ Bandit scanned 31 production Python files, 0 file skips, 52 findings:
 
 This records an initial triage, not a security certification or a waiver.
 No production parser, budget data, or repository permission changes.
+
+## Follow-ups to the initial triage
+
+- **B310, DBDP-175 (fixed in code, not suppressed):** `tools/source_capture.py`
+  no longer calls `urllib.request.urlopen`. Capture builds its own opener with
+  an https transport only (plain http only under the loopback fixture flag),
+  no file, ftp or data handler, and a redirect handler that applies
+  `check_url` to every redirect target before a request is sent to it. The
+  final-URL check after the fetch stays and the ledger fields are unchanged.
+  Offline tests: `tests/test_dbdp175_capture_redirects.py`, now in the fast
+  set. The PR workflow's Bandit 1.9.4 scan of that change (`35d4297`) reported
+  51 findings: 0 high, 8 medium (7 B608, 1 B314), 43 low, and none in
+  `tools/source_capture.py`. No `nosec`, baseline or exclusion was added. The
+  rule enforced is still `check_url`, which has no host allowlist; a cleared
+  scanner line is not a security certification.
