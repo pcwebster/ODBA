@@ -1,4 +1,4 @@
-"""Offline public ODBA v1 release handoff. See SEAM_CONTRACT.md."""
+"""Offline public ODBA v1 / v1.1 release handoff. See SEAM_CONTRACT.md."""
 import argparse
 import csv
 import hashlib
@@ -8,6 +8,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -19,9 +20,17 @@ else:
     from verify_source_archive import load_inventory, list_regular_files, require_directory, unique_json_object
 
 SCHEMA = "odba/seam-contract/1"
+SCHEMA_AUGMENTED = "odba/seam-contract/1.1"
+FROZEN_PROFILE = "frozen-175"
+AUGMENTED_PROFILE = "fy26-recovered-180"
+FROZEN_INVENTORY_SHA256 = "2c7b8b77ca1f1407ca28ade8e3e167ef20ef4cc79047f778e9b242c17124f8b2"
 REFERENCE_PYTHON = "3.13.5"
 INVENTORY = "data/source_archive/inventory.json"
 REGISTRY = "data/source_manifest.json"
+CAPTURE_PLANS = "data/source_archive/capture_plans"
+PLAN = CAPTURE_PLANS + "/fy2026_recovered_links.json"
+APPROVAL = CAPTURE_PLANS + "/approvals/fy2026-recovered-links.json"
+REGISTRATION_INPUTS = {INVENTORY, REGISTRY, PLAN, APPROVAL}
 LOCK = "requirements.txt"
 ENGINE_FILES = {"etl_budget.py", "query_budget.py", "op5_o1.py", "op32_codes.py", LOCK}
 OUTPUTS = {
@@ -74,8 +83,29 @@ def safe_path(root, name):
     return path
 
 
-def make_spec(repo, commit):
+def registration_metadata(root, inventory_sha):
+    """Derive approved additions from explicitly pinned staged inputs, using
+    the same helper as registry migration. No stage module is imported.
+    """
+    if inventory_sha != FROZEN_INVENTORY_SHA256:
+        raise ValueError("augmented profile must preserve the frozen inventory SHA-256")
+    expected, approvals = rekey.registration_facts(
+        rekey.REGISTRATIONS, inventory_path=safe_path(root, INVENTORY),
+        inventory_sha256=inventory_sha,
+        plan_path=safe_path(root, PLAN), approval_path=safe_path(root, APPROVAL))
+    if (len(expected) != 5 or
+            sum(row["ingest_status"] == "parsed" for row in expected.values()) != 1 or
+            sum(row["ingest_status"] == "overlap-skipped" for row in expected.values()) != 4):
+        raise ValueError("augmented profile requires exactly one parsed and four skipped additions")
+    return {"profile": AUGMENTED_PROFILE, "registry_count": 193,
+            "staged_source_count": 180, "required_mapping_count": 176,
+            "approvals": approvals, "registered_entries": expected}
+
+
+def make_spec(repo, commit, profile=FROZEN_PROFILE):
     """Obtain expected hashes from immutable git objects, not run outputs."""
+    if profile not in {FROZEN_PROFILE, AUGMENTED_PROFILE}:
+        raise ValueError("unsupported release profile")
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("full engine commit SHA required")
     if git(repo, "rev-parse", commit + "^{commit}").decode().strip() != commit:
@@ -89,7 +119,7 @@ def make_spec(repo, commit):
         return git(repo, "show", f"{commit}:{path}")
     source = read_json(blob(INVENTORY))
     # The historical registry identifies the recovery gate, not the active registry.
-    return {
+    spec = {
         "schema": SCHEMA, "engine_commit": commit,
         "reference_python": REFERENCE_PYTHON,
         "inventory_registry_commit": source["source_manifest_commit"],
@@ -99,13 +129,30 @@ def make_spec(repo, commit):
         "consumption_schema": read_json(blob("output/consumption/consumption_schema.json"))["_schema"],
     }
 
+    if profile == AUGMENTED_PROFILE:
+        if not REGISTRATION_INPUTS <= inputs:
+            raise ValueError("selected commit lacks required registration inputs")
+        # Read these four files from immutable Git blobs, not a checkout
+        # or the verifier's own inventory. The same stage validator is used.
+        with tempfile.TemporaryDirectory() as temp:
+            stage = Path(temp)
+            for name in REGISTRATION_INPUTS:
+                path = stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(blob(name))
+            spec["schema"] = SCHEMA_AUGMENTED
+            spec["registration"] = registration_metadata(
+                stage, spec["tracked_inputs"][INVENTORY]["sha256"])
+            verify_registry(stage, spec)
+    return spec
+
 
 def load_spec(path, expected_digest):
     raw = path.read_bytes()
     if digest(raw) != expected_digest:
         raise ValueError("release spec SHA-256 differs from trusted pin")
     spec = read_json(raw)
-    if (spec["schema"] != SCHEMA or spec["reference_python"] != REFERENCE_PYTHON
+    if (spec["schema"] not in {SCHEMA, SCHEMA_AUGMENTED} or spec["reference_python"] != REFERENCE_PYTHON
             or not re.fullmatch("[0-9a-f]{40}", spec["engine_commit"])
             or set(spec["outputs"]) != OUTPUTS
             or not ENGINE_FILES | {INVENTORY, REGISTRY} <= set(spec["tracked_inputs"])):
@@ -118,6 +165,17 @@ def load_spec(path, expected_digest):
     for path in spec["tracked_inputs"]:
         if path not in ENGINE_FILES and not path.startswith("data/"):
             raise ValueError(f"unexpected tracked input: {path}")
+    if spec["schema"] == SCHEMA_AUGMENTED:
+        reg = spec["registration"]
+        if (not REGISTRATION_INPUTS <= set(spec["tracked_inputs"])
+                or reg["profile"] != AUGMENTED_PROFILE
+                or reg["registry_count"] != 193
+                or reg["staged_source_count"] != 180
+                or reg["required_mapping_count"] != 176
+                or spec["tracked_inputs"][INVENTORY]["sha256"] != FROZEN_INVENTORY_SHA256):
+            raise ValueError("invalid augmented release profile")
+    elif "registration" in spec:
+        raise ValueError("v1 spec cannot carry an augmented registration")
     return spec
 
 
@@ -127,24 +185,51 @@ def verify_pins(root, pins):
             raise ValueError(f"size or SHA-256 mismatch: {name}")
 
 
-def verify_inputs(root, spec, *, clean=True):
-    verify_pins(root, spec["tracked_inputs"])
+def verify_registry(root, spec):
+    """Validate active registry/projection and return exact physical pins."""
     inventory_path = safe_path(root, INVENTORY)
     inventory = read_json(inventory_path.read_bytes())
     if (inventory["source_manifest_commit"] != spec["inventory_registry_commit"]
             or inventory["source_manifest_sha256"] != spec["inventory_registry_sha256"]):
         raise ValueError("historical registry pin mismatch")
-    expected = load_inventory(inventory_path, spec["tracked_inputs"][INVENTORY]["sha256"])
-    # Validate the active registry against the historical gate. For phase-one
-    # rekey only, also prove the lossless projection and canonical reconstruction.
-    registry = read_json(safe_path(root, REGISTRY).read_bytes())
-    problems = rekey.check(safe_path(root, REGISTRY), inventory_path)
+    inventory_sha = spec["tracked_inputs"][INVENTORY]["sha256"]
+    expected = load_inventory(inventory_path, inventory_sha)
+    registry_path = safe_path(root, REGISTRY)
+    registry = read_json(registry_path.read_bytes())
+    required = {key: value[0] for key, value in expected.items()}
+    if spec["schema"] == SCHEMA_AUGMENTED:
+        metadata = registration_metadata(root, inventory_sha)
+        if metadata != spec["registration"]:
+            raise ValueError("staged approved registration differs from release spec")
+        additions = metadata["registered_entries"]
+        problems = rekey.check_projection(registry_path, inventory_path, additions)
+        if len(registry) != metadata["registry_count"]:
+            raise ValueError("augmented registry count mismatch")
+        for row in additions.values():
+            path, sha, size = row["path"], row["sha256"], row["size_bytes"]
+            if path in expected:
+                raise ValueError("approved addition collides with historical inventory")
+            expected[path] = sha, size
+            if row["ingest_status"] == "parsed":
+                required[path] = sha
+        if len(expected) != 180 or len(required) != 176:
+            raise ValueError("augmented physical or required mapping count mismatch")
+    elif spec["schema"] == SCHEMA and "registration" not in spec:
+        problems = rekey.check(registry_path, inventory_path)
+    else:
+        raise ValueError("unsupported release profile")
     if problems:
         raise ValueError("; ".join(problems))
-    required = {row["path"]: row["sha256"] for row in registry.values()
-                if row["ingest_status"] in {"parsed", "control-only"}}
-    if required != {key: value[0] for key, value in expected.items()}:
-        raise ValueError("active required source mappings differ from inventory")
+    active = {row["path"]: row["sha256"] for row in registry.values()
+              if row["ingest_status"] in {"parsed", "control-only"}}
+    if active != required:
+        raise ValueError("active required source mappings differ from profile")
+    return expected
+
+
+def verify_inputs(root, spec, *, clean=True):
+    verify_pins(root, spec["tracked_inputs"])
+    expected = verify_registry(root, spec)
     found = set()
     for year_root in ("", "FY2026"):
         base = root / year_root
@@ -185,7 +270,7 @@ def run(root, spec, spec_sha, receipt):
         raise ValueError("reference run requires Linux CPython " + REFERENCE_PYTHON)
     if receipt.resolve().is_relative_to(root.resolve()) or receipt.exists() or receipt.is_symlink():
         raise ValueError("use a new receipt path outside the staged repository")
-    verify_inputs(root, spec)
+    source_count = verify_inputs(root, spec)
     for name in ("etl_budget.py", "query_budget.py"):
         subprocess.run([sys.executable, name], cwd=root, check=True)
     verify_outputs(root, spec)
@@ -202,6 +287,10 @@ def run(root, spec, spec_sha, receipt):
         "inventory_registry_sha256": spec["inventory_registry_sha256"],
         "outputs": spec["outputs"],
     }
+    if spec["schema"] == SCHEMA_AUGMENTED:
+        result["registration"] = spec["registration"]
+        result["staged_source_count"] = source_count
+        result["schema"] = SCHEMA_AUGMENTED
     with receipt.open("xb") as stream:
         stream.write(encode(result))
 
@@ -213,6 +302,8 @@ def main(argv=None):
     create.add_argument("--repo", type=Path, required=True)
     create.add_argument("--commit", required=True)
     create.add_argument("--spec", type=Path, required=True)
+    create.add_argument("--profile", choices=(FROZEN_PROFILE, AUGMENTED_PROFILE),
+                        default=FROZEN_PROFILE)
     for command in ("preflight", "verify-outputs", "run"):
         p = commands.add_parser(command)
         p.add_argument("--root", type=Path, required=True)
@@ -223,7 +314,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "pin":
-            raw = encode(make_spec(args.repo, args.commit))
+            raw = encode(make_spec(args.repo, args.commit, args.profile))
             with args.spec.open("xb") as stream:
                 stream.write(raw)
             print("Record separately: release spec SHA-256", digest(raw))
