@@ -547,7 +547,10 @@ def mark_of_web_result(zone_identifier, plan_url):
     Returns only ``matches``, ``differs`` or ``absent``; the raw URLs are never
     stored. ReferrerUrl is never read: a referrer is not a download URL. The
     query and fragment are not compared; ports and percent-encoding are
-    normalized before the path is compared.
+    normalized before the path is compared. Edge ends the HostUrl value with a
+    NUL terminator (DBDP-178), so trailing NULs are dropped. A missing or empty
+    HostUrl is ``absent``; a nonempty one that is only NULs, or that still has
+    a NUL anywhere after the trailing ones are dropped, ``differs``.
     """
     host_url = None
     for line in (zone_identifier or "").splitlines():
@@ -556,6 +559,9 @@ def mark_of_web_result(zone_identifier, plan_url):
             host_url = value.strip()
     if not host_url:
         return "absent"
+    host_url = host_url.rstrip("\x00").strip()
+    if not host_url or "\x00" in host_url:
+        return "differs"
 
     def parts(url):
         split = urllib.parse.urlsplit(url)

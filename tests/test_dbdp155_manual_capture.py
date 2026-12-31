@@ -35,6 +35,12 @@ def zone_identifier(host_url):
     return f"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://comptroller.example/\r\nHostUrl={host_url}\r\n"
 
 
+def edge_zone_identifier(host_url):
+    """The stream as Edge wrote it on Peter's laptop (DBDP-178): no trailing
+    line break, and the HostUrl value ends in a NUL terminator."""
+    return f"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={host_url}\x00"
+
+
 class ManualHelpers(unittest.TestCase):
     """Shared fixture and helpers; holds no tests itself."""
 
@@ -249,6 +255,50 @@ class ManualFixture(ManualHelpers):
         self.assertEqual(cap.mark_of_web_result(None, ONE_URL), "absent")
         # ReferrerUrl is never used as the download URL.
         self.assertEqual(cap.mark_of_web_result(f"[ZoneTransfer]\nReferrerUrl={ONE_URL}\n", ONE_URL), "absent")
+
+    def test_edge_nul_terminated_host_url_matches_and_still_holds_a_different_path(self):
+        # DBDP-178: Edge's NUL terminator alone must not hold a download from the plan URL.
+        self.write_v1_ledger_with_failures()
+        self.motw = edge_zone_identifier(ONE_URL)
+        code, out, err = self.manual(self.save("One_OP-5.json", ONE))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.obs_for(ONE_PATH)[-1]["attested"]["mark_of_web"], "matches")
+        self.assertEqual(self.read_ledger()["held"], [])
+        # The same terminator on a different path is still held.
+        self.motw = edge_zone_identifier("https://comptroller.example/Docs/FY2026/a/Other.json")
+        code, out, _ = self.manual(self.save("One_OP-5 (1).json", ONE))
+        self.assertEqual(code, cap.EXIT_REVIEW)
+        self.assertIn(f"HELD mark-of-web differs {ONE_PATH}", out)
+        self.assertNotIn("Other.json", self.ledger.read_text(encoding="utf-8"))
+        # Only trailing NULs are dropped: one inside the URL, or before more text, still differs.
+        self.assertEqual(cap.mark_of_web_result(edge_zone_identifier(ONE_URL + "\x00\x00"), ONE_URL), "matches")
+        self.assertEqual(cap.mark_of_web_result(edge_zone_identifier(ONE_URL.replace("/a/", "/a\x00/")), ONE_URL),
+                         "differs")
+        self.assertEqual(cap.mark_of_web_result(edge_zone_identifier(ONE_URL + "\x00.exe"), ONE_URL), "differs")
+        # A truly missing or empty HostUrl is still absent.
+        self.assertEqual(cap.mark_of_web_result("[ZoneTransfer]\r\nHostUrl=\r\n", ONE_URL), "absent")
+        self.assertEqual(cap.mark_of_web_result("[ZoneTransfer]\r\nZoneId=3\r\n", ONE_URL), "absent")
+
+    def test_malformed_nul_host_url_is_held_through_the_cli(self):
+        # DBDP-178 review c8244276717: a present HostUrl that is only a NUL, or that
+        # starts with one, must stay held, not become absent or match.
+        self.write_v1_ledger_with_failures()
+        cases = [("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=\x00", "only a NUL"),
+                 (edge_zone_identifier("\x00" + ONE_URL), "leading NUL before the plan URL")]
+        for n, (stream, label) in enumerate(cases):
+            with self.subTest(label):
+                self.motw = stream
+                name = "One_OP-5.json" if n == 0 else f"One_OP-5 ({n}).json"
+                code, out, err = self.manual(self.save(name, ONE))
+                self.assertEqual(code, cap.EXIT_REVIEW, out + err)
+                self.assertIn(f"HELD mark-of-web differs {ONE_PATH}", out)
+                ledger = self.read_ledger()
+                self.assertEqual(ledger["observations"], [])
+                self.assertEqual(len(ledger["held"]), n + 1)
+                self.assertEqual(self.staged(), [])
+        code, out, _ = self.propose()
+        self.assertEqual(code, cap.EXIT_REVIEW)
+        self.assertIn(f"LEFT OUT {ONE_PATH}: never captured", out)
 
     # --- 6: refusals: exit 1, nothing staged, ledger untouched --------------
 
@@ -610,6 +660,12 @@ class NativeMarkOfWeb(ManualHelpers):
         self.assertEqual(code, cap.EXIT_REVIEW)
         self.assertIn(f"HELD mark-of-web differs {ONE_PATH}", out)
         self.assertEqual(len(self.read_ledger()["held"]), 1)
+
+        # DBDP-178: the stream as Edge writes it, with a NUL after the HostUrl value.
+        edge = self.saved_with_stream("One_OP-5 (4).json", ONE, edge_zone_identifier(ONE_URL))
+        self.assertTrue(NATIVE_READ_MARK_OF_WEB(edge).endswith("\x00"))
+        self.assertEqual(self.manual(edge)[0], 0)
+        self.assertEqual(self.obs_for(ONE_PATH)[-1]["attested"]["mark_of_web"], "matches")
 
         no_stream = self.saved_with_stream("One_OP-5 (3).json", ONE, None)
         self.assertIsNone(NATIVE_READ_MARK_OF_WEB(no_stream))
