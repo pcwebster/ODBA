@@ -84,3 +84,47 @@ No production parser, budget data, or repository permission changes.
   `tools/source_capture.py`. No `nosec`, baseline or exclusion was added. The
   rule enforced is still `check_url`, which has no host allowlist; a cleared
   scanner line is not a security certification.
+
+- **B314/B405, DBDP-176 (fixed in code, not suppressed):** merged PR #48
+  replaces the stdlib XML parser import in the R-1 coordinate verifier with
+  the already-pinned defusedxml parser. The base of DBDP-174
+  (`aae840fdf321ed9148f2680ecb6b5ca524300ecd`) has neither finding.
+  See the DBDP-176 review for synthetic-input parity and the explicit
+  unverified publisher-PDF replay limitation.
+
+### DBDP-174 SQL dispositions (December 30, 2026)
+
+Four fixed SQL expressions are literal; three FYDP expressions must remain
+dynamic as fiscal-year columns evolve. The shared identifier validator
+(`query_budget.py:634`) independently full-matches `cost_fy[0-9]{4}`,
+rejects any other name with ValueError during SQL construction and returns
+a double-quoted identifier. Aliases are derived from the validated name's
+integer fiscal year, never from arbitrary SQL. Validation of every year
+column precedes the first FYDP query. Path/value bindings and NULL semantics
+are unchanged.
+
+| Site at candidate | Disposition | Evidence |
+| --- | --- | --- |
+| `apps/budget_explorer/build_preview.py:30` | Static projection; path remains bound | Base/candidate preview build, byte-identical |
+| `query_budget.py:442` | Static run-summary key field blank counts and aliases | `test_run_summary_literal_blank_columns_match_schema_constant`; `test_dbdp43_run_summary` missing counts |
+| `query_budget.py:476` | Static source-file blank predicate | `test_dbdp43_run_summary` completeness checks; workbook parity |
+| `query_budget.py:480` | Static data-vintage blank predicate | `test_dbdp43_run_summary` completeness checks; workbook parity |
+| `query_budget.py:658` | Validated dynamic FYDP sums | FYDP refusal/positive tests; `test_dbdp44_fydp_trends` |
+| `query_budget.py:662` | Validated dynamic FYDP counts | Same |
+| `query_budget.py:672` | Validated dynamic FYDP coverage-break pairs | Same |
+
+The refusal and positive tests live in the existing fast
+`test_dbdp97_110_111_query_hardening` module. They patch the schema column
+list with malformed names and verify that no SQL executes, and exercise
+a synthetic future year using quoted identifiers without changing the
+supported coverage window. The separate full-report and preview replay
+uses the same committed Parquet, consumption inputs and Green Book CSV
+at base and candidate; both output files are byte-identical.
+
+Pinned Bandit 1.9.4 scans 31 production Python files. At base (after
+DBDP-175 and DBDP-176), 7 medium and 42 low findings remain; at the
+candidate, 3 medium and 42 low remain, all highs zero. The three residual
+B608 findings are the validated dynamic FYDP SQL statements above.
+The scanner cannot infer the identifier validation. Its exit 1 remains
+informational; no suppression, baseline, omission or exit override is
+introduced. This is a scoped disposition, not a security certification.

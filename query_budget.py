@@ -388,11 +388,6 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def _blank(col):
-    """SQL predicate: value is NULL or an empty/whitespace-only string."""
-    return f"NULLIF(TRIM(CAST({col} AS VARCHAR)), '') IS NULL"
-
-
 def _check(label, ok_count, total, detail):
     ok_count = int(ok_count or 0)
     total = int(total or 0)
@@ -442,14 +437,15 @@ def run_summary_queries(con, parquet_path, vintage):
     exhibits = exhibits.astype(object).where(exhibits.notna(), None)
 
     # (3) blank/null counts in key fields, per exhibit type
-    blank_cols = ",\n".join(
-        f'            SUM(CASE WHEN {_blank(c)} THEN 1 ELSE 0 END) AS "{c} blank"'
-        for c in RUN_SUMMARY_KEY_FIELDS)
-    missing = con.execute(f"""
+    # DBDP-174: fixed schema fields are literal SQL. The query-hardening
+    # regression ties these aliases to RUN_SUMMARY_KEY_FIELDS.
+    missing = con.execute("""
         SELECT
             exhibit_type                         AS "Exhibit Type",
             COUNT(*)                             AS "Records",
-{blank_cols}
+            SUM(CASE WHEN NULLIF(TRIM(CAST(line_item_title AS VARCHAR)), '') IS NULL THEN 1 ELSE 0 END) AS "line_item_title blank",
+            SUM(CASE WHEN NULLIF(TRIM(CAST(budget_activity_number AS VARCHAR)), '') IS NULL THEN 1 ELSE 0 END) AS "budget_activity_number blank",
+            SUM(CASE WHEN NULLIF(TRIM(CAST(program_element AS VARCHAR)), '') IS NULL THEN 1 ELSE 0 END) AS "program_element blank"
         FROM report_slice
         GROUP BY 1
         ORDER BY 1
@@ -477,11 +473,13 @@ def run_summary_queries(con, parquet_path, vintage):
         SELECT COUNT(*) FROM report_slice
         WHERE regexp_full_match(record_id, '[0-9a-f]{20}')
     """).fetchone()[0]
-    n_src = con.execute(f"""
-        SELECT COUNT(*) FROM report_slice WHERE NOT ({_blank("source_file")})
+    n_src = con.execute("""
+        SELECT COUNT(*) FROM report_slice
+        WHERE NOT (NULLIF(TRIM(CAST(source_file AS VARCHAR)), '') IS NULL)
     """).fetchone()[0]
-    n_vint = con.execute(f"""
-        SELECT COUNT(*) FROM report_slice WHERE NOT ({_blank("data_vintage")})
+    n_vint = con.execute("""
+        SELECT COUNT(*) FROM report_slice
+        WHERE NOT (NULLIF(TRIM(CAST(data_vintage AS VARCHAR)), '') IS NULL)
     """).fetchone()[0]
     checks = pd.DataFrame([
         _check("data_lifecycle_stage = Budget Request", n_fy27_br, n_fy27,
@@ -633,13 +631,23 @@ def write_run_summary(wb, summary):
 FYDP_BREAK_SHARE = 0.25
 
 
+def _quote_fydp_identifier(col):
+    """Validate the year-column grammar independently of the schema list."""
+    if not isinstance(col, str) or re.fullmatch(r"cost_fy[0-9]{4}", col) is None:
+        raise ValueError(f"Invalid FYDP column identifier: {col!r}")
+    return f'"{col}"'
+
+
 def fydp_year_columns():
-    """[(column, fiscal_year, header, basis)] in fiscal-year order."""
+    """[(quoted SQL column, fiscal_year, header, basis)] in fiscal-year order."""
     out = []
+    # Validate the entire list at query construction, before the first execute.
+    # The fiscal year and aliases are derived only from a validated identifier.
     for col in ABSOLUTE_COST_COLUMNS:
+        quoted = _quote_fydp_identifier(col)
         fy = int(col.removeprefix("cost_fy"))
         basis = BASIS_LABELS[amount_basis_for(fy, REPORT_BUDGET_YEAR)]
-        out.append((col, fy, f"FY{fy} ($M)", basis))
+        out.append((quoted, fy, f"FY{fy} ($M)", basis))
     return sorted(out, key=lambda t: t[1])
 
 
