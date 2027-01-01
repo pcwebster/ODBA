@@ -95,14 +95,20 @@ def legacy_collect_files(legacy, data_dir):
 
 
 class CommittedRekey(unittest.TestCase):
-    """Every one of the 188 decisions carries forward byte for byte."""
+    """Every one of the 188 decisions carries forward byte for byte.
+
+    DBDP-173 registered five approved FY26 links on top of the re-key; these
+    step-1 checks run on the committed file minus those additions, which
+    tests/test_dbdp173_registration.py checks against their approval."""
 
     @classmethod
     def setUpClass(cls):
         cls.raw = MANIFEST.read_bytes().replace(b"\r\n", b"\n")
-        cls.doc = json.loads(cls.raw)
+        cls.full = json.loads(cls.raw)
+        cls.doc, cls.added = rekey.split_registered(
+            cls.full, rekey.expected_registrations())
         cls.inventory = json.loads(INVENTORY.read_bytes())
-        cls.manifest = etl.load_source_manifest()
+        cls.manifest = etl.build_source_manifest(cls.doc)
 
     def test_188_entries_keyed_by_year_and_path(self):
         self.assertEqual(len(self.doc), 188)
@@ -122,8 +128,16 @@ class CommittedRekey(unittest.TestCase):
                          self.inventory["source_manifest_sha256"])
 
     def test_check_tool_passes_and_is_canonical(self):
-        self.assertEqual(rekey.check(), [])
-        self.assertEqual(rekey.dump(self.doc), self.raw)
+        self.assertEqual(rekey.check(registrations=rekey.REGISTRATIONS), [])
+        self.assertEqual(rekey.dump(self.full), self.raw)
+        self.assertEqual(len(self.added), 5)
+
+    def test_step1_rule_alone_refuses_the_additions(self):
+        """With no registrations the checker is still the strict step-1 rule
+        (the one tools/seam_contract.py calls), so it rejects the five."""
+        problems = rekey.check()
+        self.assertTrue(any("is not the reviewed registry" in p for p in problems),
+                        problems)
 
     def test_175_archived_inputs_have_the_inventory_paths(self):
         inv = {f["path"]: f["sha256"] for f in self.inventory["files"]}
@@ -165,14 +179,21 @@ class CommittedRekey(unittest.TestCase):
         e = self.manifest.by_source_file("SOCOM_OP-5.json")
         self.assertIs(e, self.manifest.by_key(FY27_SOCOM))
         self.assertIsNone(self.manifest.by_path(FY26_SOCOM_PATH))
+        # with the DBDP-173 additions the lineage name still means FY27
+        full = etl.build_source_manifest(self.full)
+        self.assertIs(full.by_source_file("SOCOM_OP-5.json"), full.by_key(FY27_SOCOM))
+        self.assertEqual(full.by_path(FY26_SOCOM_PATH)["source_file"],
+                         "FY2026_SOCOM_OP-5.json")
 
 
 class DiscoveryParity(unittest.TestCase):
     """The ETL walk routes every registered file exactly as before."""
 
     def test_routing_and_order_identical_for_all_188(self):
-        manifest = etl.load_source_manifest()
-        legacy = rekey.legacy_projection(json.loads(MANIFEST.read_bytes()))
+        base, _ = rekey.split_registered(json.loads(MANIFEST.read_bytes()),
+                                         rekey.expected_registrations())
+        manifest = etl.build_source_manifest(base)
+        legacy = rekey.legacy_projection(base)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for e in manifest.values():
@@ -241,7 +262,7 @@ class LoaderContract(unittest.TestCase):
 
     def test_committed_registry_loads(self):
         loaded, _ = self.load_text(MANIFEST.read_text(encoding="utf-8"))
-        self.assertEqual(len(loaded), 188)
+        self.assertEqual(len(loaded), 188 + 5)   # DBDP-173 added five
 
 
 class SameBasenameCollisions(unittest.TestCase):

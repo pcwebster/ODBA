@@ -39,7 +39,8 @@ REGISTRATIONS. The 175-file inventory and its registry pin are never changed.
 Usage:
     python tools/dbdp154_rekey_manifest.py --legacy OLD.json --write
     python tools/dbdp154_rekey_manifest.py --check     # committed file is a
-                                                        # faithful re-key
+                                                        # faithful re-key plus
+                                                        # the approved additions
 """
 import argparse
 import hashlib
@@ -314,12 +315,16 @@ def main(argv=None):
                     help="verify the committed manifest is an exact re-key")
     args = ap.parse_args(argv)
     if args.check:
-        problems = check()
+        # DBDP-173: the committed registry is the step-1 re-key plus the
+        # approved registrations, so the CLI checks both.
+        problems = check(registrations=REGISTRATIONS)
         for p in problems:
             print(f"[FAIL] {p}")
         if not problems:
             print("PASS: 188-entry re-key reproduces the reviewed registry "
-                  "byte for byte")
+                  "byte for byte; "
+                  f"{len(expected_registrations())} approved registration(s) "
+                  "match their approvals")
         return 1 if problems else 0
     if not args.legacy:
         ap.error("--legacy is required unless --check")

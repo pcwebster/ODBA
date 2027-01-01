@@ -1491,6 +1491,7 @@ record_id,source_file,service_agency_acronym,agency_code,agency_resolution,budge
 52523599e012aa9b3dbc,FY2026_WHS_OP-5.json,FY2026,WHS,filename_token,2026,2026-07-15,Budget Request,2026,11.028000,request,,1
 526ef62dbd67126bbfce,PROC_SOCOM_PB_2026.xml,SOCOM,SOCOM,raw_acronym,2026,2026-07-15,Budget Request,2025,331.592000,estimate,,1
 526ef62dbd67126bbfce,PROC_SOCOM_PB_2026.xml,SOCOM,SOCOM,raw_acronym,2026,2026-07-15,Budget Request,2026,324.056000,request,,1
+5271fe0ffd9d0dd42809,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,1579.137000,request,,1
 527341a3d72e17897fa8,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2025,0.000000,estimate,,1
 527341a3d72e17897fa8,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2026,0.000000,request,,1
 52a9a2ecc3b65e91cfeb,RDTE_CYBERCOM_PB_2027.xml,CYBERCOM,CYBERCOM,raw_acronym,2027,2026-05-21,Budget Request,2025,91.550000,actual,,1
@@ -1859,6 +1860,7 @@ record_id,source_file,service_agency_acronym,agency_code,agency_resolution,budge
 6b3c7c2f453daad0b883,DSCA_OP-5.json,DSCA,DSCA,raw_acronym,2027,2026-05-21,Budget Request,2025,2.790000,actual,,1
 6b3c7c2f453daad0b883,DSCA_OP-5.json,DSCA,DSCA,raw_acronym,2027,2026-05-21,Budget Request,2026,1.075000,estimate,,1
 6b3c7c2f453daad0b883,DSCA_OP-5.json,DSCA,DSCA,raw_acronym,2027,2026-05-21,Budget Request,2027,2.640000,request,,1
+6b604861146f04c462ec,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,181.122000,request,,1
 6b83724cb8bcabefbbc2,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2025,12.847000,actual,,1
 6b83724cb8bcabefbbc2,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2026,12.105000,estimate,,1
 6b83724cb8bcabefbbc2,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2027,12.751000,request,,1
@@ -2234,6 +2236,7 @@ record_id,source_file,service_agency_acronym,agency_code,agency_resolution,budge
 807252ba898992b9c5dd,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2026,0.000000,request,,1
 807252ba898992b9c5dd,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2027,0.000000,fydp_projection,,1
 807252ba898992b9c5dd,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2028,0.000000,fydp_projection,,1
+80a9ad3c2177b07578a4,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,2136.165000,request,,1
 80b01493bc5fb15d602b,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2025,18.263000,estimate,,1
 80b01493bc5fb15d602b,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2026,18.594000,request,,1
 80d4d484197d86dc86ee,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2026,226.132000,estimate,,1
@@ -2262,6 +2265,7 @@ record_id,source_file,service_agency_acronym,agency_code,agency_resolution,budge
 820a3a0b89d4101456e1,RDTE_Vol1_DARPA_MasterJustificationBook_PB_2027.xml,DARPA,DARPA,raw_acronym,2027,2026-05-21,Budget Request,2031,5.846000,fydp_projection,,1
 828208f6f94f7861c88a,FY2026_DHRA_Cyber_OP-5.json,FY2026,DHRA,filename_token,2026,2026-07-15,Budget Request,2025,0.106000,estimate,,1
 828208f6f94f7861c88a,FY2026_DHRA_Cyber_OP-5.json,FY2026,DHRA,filename_token,2026,2026-07-15,Budget Request,2026,0.085000,request,,1
+828d6a64b4726784a699,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,28.697000,request,,1
 82b07d616b9acbef1d67,PROC_MDA_VOL2B_PB_2026.xml,MDA,MDA,raw_acronym,2026,2026-07-15,Budget Request,2025,246.995000,estimate,,1
 82b07d616b9acbef1d67,PROC_MDA_VOL2B_PB_2026.xml,MDA,MDA,raw_acronym,2026,2026-07-15,Budget Request,2026,523.125000,request,,1
 82ecfbd163d8a7834efe,MDA_OP-5.json,MDA,MDA,raw_acronym,2027,2026-05-21,Budget Request,2025,270.149000,actual,,1
@@ -3348,6 +3352,7 @@ c369dfff568373c3f7b5,PROC_SOCOM_PB_2027.xml,SOCOM,SOCOM,raw_acronym,2027,2026-05
 c369dfff568373c3f7b5,PROC_SOCOM_PB_2027.xml,SOCOM,SOCOM,raw_acronym,2027,2026-05-21,Budget Request,2029,195.620000,fydp_projection,,1
 c369dfff568373c3f7b5,PROC_SOCOM_PB_2027.xml,SOCOM,SOCOM,raw_acronym,2027,2026-05-21,Budget Request,2030,220.981000,fydp_projection,,1
 c369dfff568373c3f7b5,PROC_SOCOM_PB_2027.xml,SOCOM,SOCOM,raw_acronym,2027,2026-05-21,Budget Request,2031,203.333000,fydp_projection,,1
+c38182a7740e5d035115,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,1273.409000,request,,1
 c38d2a59bb0e3dd7a9d1,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2025,0.016000,actual,,1
 c38d2a59bb0e3dd7a9d1,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2026,0.304000,estimate,,1
 c38d2a59bb0e3dd7a9d1,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2027,0.310000,request,,1
@@ -4045,6 +4050,7 @@ ebb19801d29df33ce908,PROC_DMACT_PB_2026.xml,DMACT,DMA,raw_acronym,2026,2026-07-1
 ebb19801d29df33ce908,PROC_DMACT_PB_2026.xml,DMACT,DMA,raw_acronym,2026,2026-07-15,Budget Request,2026,7.258000,request,,1
 ebcda3bb5269394031bd,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2026,5.663000,estimate,,1
 ebcda3bb5269394031bd,MHS_PB27_J-Book-Vol2-SMR.xml,Army,ARMY,raw_acronym,2027,2026-05-21,Budget Request,2027,0.517000,request,,1
+ec0481e5191146b6f96a,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,77.241000,request,,1
 ec220306e05557d8bc47,RDTE_DISA_PB_2026.xml,DISA,DISA,raw_acronym,2026,2026-07-15,Budget Request,2025,31.619000,estimate,,1
 ec220306e05557d8bc47,RDTE_DISA_PB_2026.xml,DISA,DISA,raw_acronym,2026,2026-07-15,Budget Request,2026,44.474000,request,,1
 ec53f66b83003c10a325,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2025,13.274000,actual,,1
@@ -4114,6 +4120,7 @@ f19cfba1287ff8716113,FY2026_DHRA_Cyber_OP-5.json,FY2026,DHRA,filename_token,2026
 f19cfba1287ff8716113,FY2026_DHRA_Cyber_OP-5.json,FY2026,DHRA,filename_token,2026,2026-07-15,Budget Request,2026,12.866000,request,,1
 f1a617213f5e69dc01d0,00-DHP_Vol_III_PB26.json,00-DHP,AIR_FORCE,row_rule,2026,2026-07-15,Budget Request,2025,0.437000,estimate,,1
 f1a617213f5e69dc01d0,00-DHP_Vol_III_PB26.json,00-DHP,AIR_FORCE,row_rule,2026,2026-07-15,Budget Request,2026,0.453000,request,,1
+f1cd7621d4ccdddcf31a,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,3409.285000,request,,1
 f1d0b80a96e40c397b95,RDTE_Vol1_DARPA_MasterJustificationBook_PB_2026.xml,DARPA,DARPA,raw_acronym,2026,2026-07-15,Budget Request,2025,113.007000,estimate,,1
 f1d0b80a96e40c397b95,RDTE_Vol1_DARPA_MasterJustificationBook_PB_2026.xml,DARPA,DARPA,raw_acronym,2026,2026-07-15,Budget Request,2026,115.673000,request,,1
 f23515089d23e70fa049,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2025,56.390000,estimate,,1
@@ -4138,6 +4145,7 @@ f2cbb728127b8b508611,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Bu
 f2cbb728127b8b508611,RDTE_OSW_PB_2027.xml,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2031,6407.330000,fydp_projection,,1
 f2e6895c9afca0fdd9dc,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2025,51.784000,estimate,,1
 f2e6895c9afca0fdd9dc,RDTE_OSD_PB_2026.xml,OSD,OSD,raw_acronym,2026,2026-07-15,Budget Request,2026,43.596000,request,,1
+f2ff8c8ed3a86b0f6b60,FY2026_SOCOM_OP-5.json,SOCOM,SOCOM,raw_acronym,2026,2026-12-30,Budget Request,2026,1187.600000,request,,1
 f351a738ac49cba4916e,OSW_OP-5.json,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2025,3.066000,actual,,1
 f351a738ac49cba4916e,OSW_OP-5.json,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2026,2.688000,estimate,,1
 f351a738ac49cba4916e,OSW_OP-5.json,OSW,OSD,raw_acronym,2027,2026-05-21,Budget Request,2027,404.089000,request,,1

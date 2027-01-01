@@ -71,7 +71,11 @@ class ArchiveTests(unittest.TestCase):
         # DBDP-154: the registry is now keyed by year + path. Its legacy
         # projection (source_file keys, the two added fields dropped) must
         # still be the reviewed registry the inventory pins, byte for byte.
-        manifest = json.loads(registered)
+        # DBDP-173: the five approved FY26 additions are registered on top of
+        # the re-key and sit outside this 175-file gate, which is unchanged.
+        manifest, added = rekey.split_registered(json.loads(registered),
+                                                 rekey.expected_registrations())
+        self.assertEqual(len(added), 5)
         self.assertEqual(hashlib.sha256(rekey.dump(rekey.legacy_projection(manifest))).hexdigest(),
                          json.loads(INVENTORY.read_bytes())["source_manifest_sha256"])
         required = {v["path"]: v["sha256"] for v in manifest.values()
@@ -79,6 +83,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(required), 175)
         self.assertEqual({k: v[0] for k, v in inventory.items()}, required)
         self.assertEqual(sum(size for _, size in inventory.values()), 214303117)
+        self.assertFalse({v["path"] for v in added.values()} & set(inventory))
 
     def test_changed_pin_fails_cli(self):
         with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:

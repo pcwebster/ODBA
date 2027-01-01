@@ -198,16 +198,17 @@ class PublishedArtifactTests(unittest.TestCase):
         self.assertTrue(set(self.df["exhibit_type"]) <= etl.VALID_EXHIBIT_TYPES)
 
     def test_companion_is_524_rows_517_matched_7_unspecified(self):
-        self.assertEqual(len(self.companion), 524)
+        # DBDP-173: plus the eight FY26 SOCOM lines, unspecified (no_rule)
+        self.assertEqual(len(self.companion), 524 + 8)
         self.assertEqual(Counter(r["o1_match_status"] for r in self.companion),
-                         {"matched": 517, "unspecified": 7})
+                         {"matched": 517, "unspecified": 7 + 8})
         ids = {p[2] for p in PINNED}
         self.assertFalse(ids & {r["record_id"] for r in self.companion})
         op5 = set(self.df.loc[self.df["exhibit_type"] == "OP-5", "record_id"])
         self.assertEqual(op5, {r["record_id"] for r in self.companion})
         self.assertEqual(Counter((r["budget_year"], r["o1_match_status"])
                                  for r in self.companion),
-                         {("2026", "matched"): 263, ("2026", "unspecified"): 1,
+                         {("2026", "matched"): 263, ("2026", "unspecified"): 1 + 8,
                           ("2027", "matched"): 254, ("2027", "unspecified"): 6})
 
     def test_wide_parquet_and_companion_are_one_version(self):

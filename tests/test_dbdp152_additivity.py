@@ -24,7 +24,7 @@ class AdditivityTests(unittest.TestCase):
 
     def test_exact_ids_and_two_lanes(self):
         excluded = [r for r in self.facts if r["is_additive"] == "0"]
-        self.assertEqual(len(self.facts), 4385)
+        self.assertEqual(len(self.facts), 4385 + 8)   # DBDP-173 FY26 SOCOM requests
         self.assertEqual(Counter(r["record_id"] for r in excluded),
                          Counter({i: 2 for i in EXCLUDED}))
         self.assertTrue(all(r["budget_year"] == "2026" for r in excluded))
@@ -35,7 +35,9 @@ class AdditivityTests(unittest.TestCase):
     def test_raw_and_reconciled_controls(self):
         for fy, basis, raw, counted, excluded in (
             ("2025", "estimate", "100275.664", "97394.082", "2881.582"),
-            ("2026", "request", "100103.951", "96914.729", "3189.222"),
+            # DBDP-173 adds the eight FY26 SOCOM requests, $9,872.656M,
+            # all additive; nothing else in either lane moves.
+            ("2026", "request", "109976.607", "106787.385", "3189.222"),
         ):
             rows = [r for r in self.facts if r["budget_year"] == "2026"
                     and r["funding_fy"] == fy and r["amount_basis"] == basis]
@@ -75,8 +77,8 @@ class AdditivityTests(unittest.TestCase):
         with query.connect() as con:
             raw = con.execute("SELECT record_id FROM budget").fetchall()
             additive = con.execute("SELECT record_id FROM budget_additive").fetchall()
-            self.assertEqual(len(raw), 1414)
-            self.assertEqual(len(additive), 1408)
+            self.assertEqual(len(raw), 1414 + 8)        # DBDP-173 FY26 SOCOM
+            self.assertEqual(len(additive), 1408 + 8)
             self.assertEqual({x[0] for x in raw} - {x[0] for x in additive}, EXCLUDED)
             for col, expected in (("cost_fy2025", "2881.582"), ("cost_fy2026", "3189.222")):
                 a = con.execute("SELECT round(sum(" + col + "),3) FROM budget WHERE budget_year=2026").fetchone()[0]
